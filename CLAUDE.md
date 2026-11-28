@@ -144,8 +144,9 @@ It is the one VM that sees the host file system afterward, so:
   `EndDrawing`, so it is always on top.  For trusted code only hidden mounts
   (`/hw`) resolve: `/usr` there is the *host's* `/usr`; ask `file.isMounted`.
 - Its trusted `env` holds `homeDir`, `documentsDir`, `downloadsDir`,
-  `desktopDir`, `volumesDir`, `appDataDir` (no environment variables), and
-  `mountSource(slot)`, the canonical host path a user disk came from.
+  `desktopDir`, `volumesDir`, `appDataDir` (no environment variables),
+  `mountSource(slot)`, the canonical host path a user disk came from, and
+  `diskActivity(slot)`, "write", "read" or "" since last asked.
 - While it is modal, other VMs see no input and `Shell.update` does nothing
   (`shell.paused`), as Mini Micro 1 blocked on its dialogs.
 
@@ -223,6 +224,9 @@ methods -- `setMode`, `setCursor`, `setExtent` -- are gone.
 - Don't add emojis unless requested
 
 ## Current Status
+Smaller gaps and bugs are listed in `docs/KNOWN_ISSUES.md`; add to it rather
+than leaving them only in conversation.
+
 - ✅ Host boots `assets/main.ms`; window, bezel, screen rect, camera offset
 - ✅ Displays, screen font, input via the shared engine layer
 - ✅ The Mini Micro shell (`assets/mm/`): `Console.ms` (line editing) and
@@ -240,8 +244,9 @@ methods -- `setMode`, `setCursor`, `setExtent` -- are gone.
   that held the replaced file takes the new one too -- `env.mountSource`)
 - ✅ File dialog favorites: `+` adds the folder shown, Edit deletes and drags
   to reorder (max 6); kept in `<app data dir>/favorites.txt`, one path a line
-- ⏳ Disk activity lights;
-  ⏳ `.png` image disks (need host help: decoding needs RawData)
+- ✅ Disk activity lights: green to read, blue to write, for 0.1 s past the
+  last access (MM1's six frames); any user disk, folder or zip
+- ⏳ `.png` image disks (need host help: decoding needs RawData)
 - ⏳ Packaging: per-platform app bundles
 
 ## Running a program: what boot still needs

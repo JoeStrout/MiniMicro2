@@ -49,6 +49,7 @@ slotTex = loadTex("DiskSlot")
 diskTex = loadTex("Disk")
 noDiskTex = loadTex("NoDisk")
 lightOffTex = loadTex("DiskLightOff")
+lightTex = {"read": loadTex("DiskLightGreen"), "write": loadTex("DiskLightBlue")}
 
 // The dialog sprite sheet is sliced, so no mipmaps: they would bleed across.
 UI.icons.DialogUI = rl.LoadTexture(artDir + "DialogUI.png")
@@ -142,6 +143,8 @@ Slot.name = "usr"
 Slot.rect = [73, 699, 274, 23]
 Slot.light = [51, 710]			// center of the activity light
 Slot.mounted = false
+Slot.activity = ""		// what the light shows: "", "read", or "write"
+Slot.activityEnd = 0	// ...until this time
 
 Slot.make = function(name, y)
 	noob = new Slot
@@ -156,7 +159,20 @@ Slot.draw = function
 	W.drawIcon slotTex, self.rect
 	if self.mounted then W.drawIcon diskTex, self.rect else W.drawIcon noDiskTex, self.rect
 	d = 31
-	W.drawIcon lightOffTex, [self.light[0] - d/2, self.light[1] - d/2, d, d]
+	if self.activity then tex = lightTex[self.activity] else tex = lightOffTex
+	W.drawIcon tex, [self.light[0] - d/2, self.light[1] - d/2, d, d]
+end function
+
+// As in Mini Micro 1: any access lights the light (green to read, blue to
+// write) for six frames past the last one.
+Slot.updateLight = function
+	a = env.diskActivity(self.name)
+	if a then
+		self.activity = a
+		self.activityEnd = time + 0.1
+	else if self.activity and time > self.activityEnd then
+		self.activity = ""
+	end if
 end function
 
 // We just put a disk in this slot.  If one was already there, it came out
@@ -1104,7 +1120,7 @@ end function
 while true
 	env.takeMessages	// (none defined yet; drained so they cannot pile up)
 	handleDrops
-	for s in slots; s.sync; end for
+	for s in slots; s.sync; s.updateLight; end for
 	// Input is read only while something is up: otherwise it is the console's.
 	if ui == null then checkSlotClicks else ui.update W.readInput
 	updateSounds
