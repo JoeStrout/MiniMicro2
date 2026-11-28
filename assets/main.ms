@@ -48,9 +48,6 @@ bezelColor = [218, 208, 185, 255]
 stickerTexture = rl.LoadTexture("/hw/images/MiniMicroSticker.png")
 print "sticker: " + stickerTexture
 
-diskInsertedSound = rl.LoadSound("/hw/sounds/disk-inserted.wav")
-diskEjectedSound = rl.LoadSound("/hw/sounds/disk-ejected.wav")	// (for the shell's eject)
-
 import "importUtil"
 
 ensureImport ["color", "Image", "Sound", "Display", "SolidColorDisplay", "PixelDisplay",
@@ -109,33 +106,49 @@ window["title="] = function(value)
 	self._title = value
 end function
 
-// Mounting a disk is the user's act, not a program's: a drop is the user
-// naming a target, exactly as a file picker would be.  The host reports base
-// names only and we mount by index, so no host path is named here or handed
-// back to script.  Clear the queue when done -- but only when done, since
-// mountDropped names an index into it, and it survives until the next drop, so
-// an unmountable file would otherwise retry every frame.
-//
-// Slot by index (first dropped item to /usr, second to /usr2) is what Mini
-// Micro 1 does.  file.dropPosition is the better answer once the bezel has real
-// disk slots to drop onto; it is in window coordinates, top-down, so it needs
-// the same transform mouse.update applies before comparing with anything drawn.
-_handleDrops = function
-	dropped = file.droppedFiles
-	if not dropped then return
-	print "Detected file drop: " + dropped
-	slots = ["usr", "usr2"]
-	for i in range(0, 1)
-		if i >= dropped.len then break
-		if file.mountDropped(i, slots[i]) then
-			rl.PlaySound diskInsertedSound
-			print "Mounted " + dropped[i].name + " as " + slots[i]
-		else
-			print dropped[i].name + " is not a mountable disk"
-		end if
-	end for
-	file.clearDroppedFiles
+// The disk slots, their menus and dialogs, and drag and drop all live in a
+// trusted interpreter (mm/DiskBrowser.ms): the one VM that may see the host
+// file system after the latch, because nothing else can reach it.  It can be
+// created only now, before the latch, and only from source we choose.  It talks
+// to us in strings; the handle stays inside this closure, out of globals, so a
+// user program seeded from our globals cannot take its messages.
+_makeDiskPump = function(diskUI)
+	return function
+		if not globals.hasIndex("shell") then return	// (messages wait until it exists)
+		for msg in diskUI.takeMessages
+			shell.diskMessage msg
+		end for
+		// If it died mid-dialog (the host logs why), the host has already given
+		// the input back; the program must not wait on a "modal off" either.
+		if diskUI.done then shell.paused = false
+	end function
 end function
+// It cannot import, and must share no object with us, so it gets its own copy
+// of the widgets, compiled as import would: the module's body as a function.
+// (So line numbers in its errors count these lines too.)
+_diskSource = ["_loadWidgets = function"] + file.readLines(bootDir + "/mm/Widgets.ms") +
+  ["end function", "Widgets = _loadWidgets"] + file.readLines(bootDir + "/mm/DiskBrowser.ms")
+_diskSource = _diskSource.join(char(10))
+
+// Development flags, read here, before the latch, so no program can set them:
+//   --diskui-shot <png>   the disk UI saves a finished frame (a program's own
+//                         screenshot is taken before it draws, and is refused
+//                         while it is modal)
+//   --diskui-open <what>  the disk UI opens something by itself: "menu usr", ...
+//   --quit-after <secs>   so a test run always ends by itself
+_devArg = function(name)
+	i = shellArgs.indexOf(name)
+	if i == null or i + 1 >= shellArgs.len then return null
+	return shellArgs[i + 1]
+end function
+for _kv in {"--diskui-shot": "_shotPath", "--diskui-open": "_testOpen"}
+	if _devArg(_kv.key) == null then continue
+	_diskSource = _kv.value + " = """ + _devArg(_kv.key).replace("""", """""") + """" +
+	  char(10) + _diskSource
+end for
+_quitAt = _devArg("--quit-after")
+if _quitAt != null then _quitAt = val(_quitAt)
+_pumpDiskMessages = _makeDiskPump(Interp.createTrusted(_diskSource, "DiskBrowser.ms"))
 
 // The console owns key input: its update collects keys (with repeat, and with
 // the control chords raylib does not report as characters) into key.keyQueue,
@@ -188,9 +201,10 @@ _update = function(beginEndRaylibDrawing = true)
 	end if
 
 	// Not in updateCallbacks: that is a hook a user program may replace, and
-	// disks have to keep mounting whatever is running.
-	_handleDrops
-	
+	// the shell has to hear about disks whatever is running.
+	_pumpDiskMessages
+	if _quitAt != null and time > _quitAt then exit
+
 	// Render all displays.  Clear first: nothing guarantees an opaque layer (a
 	// pixel display in slot 7 is mostly transparent), and without this whatever
 	// the back buffers last held shows through, alternating as they swap.

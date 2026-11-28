@@ -11,7 +11,9 @@ lived in `src/` and `include/`; it is now in `archive/` and no longer builds.
 Don't reach for it except as a reference for how something used to work.
 
 **Reference sources:**
-- Unity original: `/Users/jstrout/Documents/svnrepo/stroutandsons/MiniScript/MiniMicro/`
+- Unity original: `/Users/jstrout/Documents/svnrepo/miniscript-dev/MiniMicro/`
+  (the code editor is in `Assets/Miniscript Code Editor/` and
+  `Assets/Scripts/CodeEditorStuff/`)
 - The C++ attempt: `archive/` in this repo
 - Soda (shares our engine layer): `../soda`
 - The host: `../raylib-miniscript` (see its `API_DOC.md` for intrinsics)
@@ -23,7 +25,7 @@ assets/
   main.ms      entry point; the host runs this at startup
   hostopts.txt appId and default disk; read by the host before any script runs
   lib/         -> ../../soda/lib   (symlink; engine layer, SHARED WITH SODA)
-  mm/          the Mini Micro shell: REPL, editor, file browser
+  mm/          the Mini Micro shell: REPL, editor, file browser, disk dialogs
   hw/          the /hw disk: images/ sounds/ fonts/ -- our own resources
   sys/         -> ../../minimicro-sysdisk/sys  (symlink; the /sys disk)
 archive/       the old C++ implementation; dead
@@ -80,13 +82,15 @@ Anything put directly in `assets/` is invisible to script; anything dropped in
   and mount as `/usr` on first run (`defaultDisk`).  Without that file we would
   share preferences with every other raylib-miniscript build.
 
-Mounting a user disk is always the user's choice, never a program's: script may
-*request* a mount but can never name the target.  Drag and drop is the route
-that works today — `_handleDrops` in `main.ms`, called from `_update` — and a
-native file picker is still to come.  `file.mountAppData` mounts a subfolder of
-our own app data directory, which a program may name because it cannot escape
-it.  `-usr <path>` and `-usr2 <path>` on the command line are for testing and
-are deliberately not remembered.
+Mounting a user disk is always the user's choice, never a program's: user code
+has **no control at all** over what is mounted.  `file.enterSandbox` removes
+`file.mountAppData`, `file.unmount`, `file.mountDropped` and
+`file.clearDroppedFiles` (Soda, which never latches, keeps them).  Everything
+that mounts on the user's behalf -- the disk slots, their menus and file
+dialogs, drag and drop -- is `mm/DiskBrowser.ms`, run in the **trusted
+interpreter** (see below), with its own `env.unmount`, `env.mountDropped` and
+`env.clearDroppedFiles`.  `-usr <path>` and `-usr2 <path>` on the command line
+are for testing and are deliberately not remembered.
 
 `main.ms` calls `file.enterSandbox` as its last act of setup.  That is a
 **one-way latch** — there is no intrinsic to leave, and there must never be
@@ -111,17 +115,58 @@ search paths at the latch (see below).  `http.post` accepts only http and https
 URLs.
 
 raylib's `LoadDroppedFiles` returns real host paths, so it is refused; the
-sandboxed replacement is in the `file` module — `file.droppedFiles` (base names
-and an `isDirectory` flag, never a path), `file.dropPosition`,
-`file.mountDropped index, "usr"`, and `file.clearDroppedFiles`.  The queue
+sandboxed replacement is `file.droppedFiles` (base names and an `isDirectory`
+flag, never a path) and `file.dropPosition`, which anyone may read, plus
+`env.mountDropped index, "usr"` and `env.clearDroppedFiles`, which only
+DiskBrowser has.  The queue
 persists until the next drop or an explicit clear, so a handler must clear it or
 it will act on the same drop every frame — but **only after mounting**, since
 `mountDropped` names an index into that same queue and silently fails (returns
 false, as if the disk were unmountable) once it has been cleared.
 **Modifier keys are not readable at
 drop time** (the drag comes from another application, so this window has had no
-key events); position is the only context a drop carries.  A dropped file that
-is not a folder cannot be mounted or read at all until the zip backend lands.
+key events); position is the only context a drop carries.
+
+### The trusted interpreter: mm/DiskBrowser.ms
+
+`main.ms` starts `mm/DiskBrowser.ms` with `Interp.createTrusted`, before the
+latch; see "A trusted interpreter" in `../raylib-miniscript/notes/SANDBOXING.md`.
+It is the one VM that sees the host file system afterward, so:
+
+- It shares **nothing** with other VMs: it talks to `main.ms` only in strings
+  (`env.post`), and never sends out a host path.  The handle lives in a closure
+  (`_makeDiskPump`), not in globals, so no user program can reach it.
+- It calls intrinsics and its own code only -- never `lib/` (whose objects user
+  programs share) and never a method on `RawData` or `Matrix` (unfrozen).
+  It cannot import, so `main.ms` compiles a private copy of `mm/Widgets.ms`
+  in ahead of it (as `Widgets`); line numbers in its errors count those lines.
+- It draws with raw `raylib` from `/hw` resources, and the host steps it inside
+  `EndDrawing`, so it is always on top.  For trusted code only hidden mounts
+  (`/hw`) resolve: `/usr` there is the *host's* `/usr`; ask `file.isMounted`.
+- Its trusted `env` holds `homeDir`, `documentsDir`, `downloadsDir`,
+  `desktopDir`, `volumesDir`, `appDataDir` (no environment variables), and
+  `mountSource(slot)`, the canonical host path a user disk came from.
+- While it is modal, other VMs see no input and `Shell.update` does nothing
+  (`shell.paused`), as Mini Micro 1 blocked on its dialogs.
+
+Messages out: `modal on`, `modal off`, `mounted <slot>`, `unmounted <slot>`.
+
+Dev flags (read in `main.ms` before the latch): `--diskui-shot <png>` has it
+save a full frame at frame 90 (a program's screenshot misses it);
+`--diskui-open "<what> usr"` opens something at frame 30 -- `menu`, `folder`,
+`file`, `save`, `replace` (the Replace alert), or `favedit` (favorites in edit
+mode); `--quit-after <secs>`.
+
+### Widgets: mm/Widgets.ms
+
+The general UI pieces -- text helpers, `TextField`, `Button`, `Menu`,
+`ScrollBar`, a `Dialog` frame -- shared by the code editor (`EditorUI.ms`
+imports it) and `DiskBrowser.ms` (which gets its own copy; see above).  So it
+must stay self-contained: raw `raylib` and intrinsics only, no imports, nothing
+from `lib/`.  Clients set `UI.bounds` (the area menus and dialogs keep within),
+`UI.icons.DialogUI` (MM1's sprite sheet), and per-widget style fields; text
+sizes are explicit (`null` means `UI.size`).  Editor-specific UI stays in
+`EditorUI.ms`.
 
 ### Import path
 There are two, and the latch is the switch between them.
@@ -187,8 +232,16 @@ methods -- `setMode`, `setCursor`, `setExtent` -- are gone.
 - ⏳ Shell: running a program (see below), autocomplete, editor, file browser
 - ✅ File system: `/hw` and `/sys` mounted read-only at boot; `file.enterSandbox`
   latched at the end of `main.ms`
-- ✅ File system: `/usr` and `/usr2` mountable by drag and drop, remembered in
-  prefs; ⏳ native file picker, ⏳ `.minidisk` (zip) disks
+- ✅ File system: `/usr` and `/usr2` mountable by drag and drop (onto a slot),
+  remembered in prefs; disk slots drawn by `mm/DiskBrowser.ms`
+- ✅ Disk slot menu (click a slot): Unmount, and the Mount Folder / Mount Disk
+  File / New Disk File dialogs (MM1's `CustomFileDialog`; New Disk File copies
+  `/hw/blank.minidisk`, an empty zip, after a Replace alert if need be; a slot
+  that held the replaced file takes the new one too -- `env.mountSource`)
+- ✅ File dialog favorites: `+` adds the folder shown, Edit deletes and drags
+  to reorder (max 6); kept in `<app data dir>/favorites.txt`, one path a line
+- ⏳ Disk activity lights;
+  ⏳ `.png` image disks (need host help: decoding needs RawData)
 - ⏳ Packaging: per-platform app bundles
 
 ## Running a program: what boot still needs

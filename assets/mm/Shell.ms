@@ -19,6 +19,7 @@
 import "importUtil"
 ensureImport ["Console", "key"]
 import "Editor"
+import "Autocomplete"
 
 _EOL = char(13)
 _TAB = char(9)
@@ -104,9 +105,9 @@ end function
 // to null would leave sixteen junk names in the child's globals -- visible to
 // `globals`, to pprint, and to the snapshot /sys/startup.ms takes for `wtf`.
 _privateNames = ["shell", "console", "bootDir", "bootupSound", "bezelTexture",
-   "bezelColor", "stickerTexture", "diskInsertedSound", "diskEjectedSound",
-   "screenCamera", "updateCallbacks", "_update", "_handleDrops",
-   "_consoleUpdate", "Console", "Shell"]
+   "bezelColor", "stickerTexture", "screenCamera", "updateCallbacks", "_update",
+   "_makeDiskPump", "_pumpDiskMessages", "_diskSource", "_devArg", "_kv", "_quitAt",
+   "_consoleUpdate", "Console", "Shell", "Autocomplete"]
 
 //----------------------------------------------------------------------
 
@@ -123,6 +124,7 @@ Shell._editorView = null	// [anc, pos, scrollX, scrollY] when it last closed
 Shell._flushKeys = false
 Shell._runAfterEdit = false
 
+Shell.paused = false		// a disk menu or dialog is up; see diskMessage
 Shell._errShown = false		// interp.error survives until the next line; print it once
 Shell._exiting = false
 Shell._bootStage = 0		// 0: /sys/startup.ms, 1: /usr/startup.ms, 2: at the prompt
@@ -217,6 +219,7 @@ end function
 // One frame of shell.  Mirrors Shell.cs's Update: whatever state we are in,
 // this returns promptly, and the caller draws the frame.
 Shell.update = function
+	if self.paused then return
 	con = self.console
 
 	if self.editor != null then return self._updateEditor
@@ -337,6 +340,7 @@ Shell._startPrompt = function
 	else
 		d.print self.env.prompt, ""
 	end if
+	self.console.autocompleteCallback = @_autocomplete
 	self.console.startInput
 end function
 
@@ -349,6 +353,7 @@ Shell._serveRequest = function
 		// what ends it.
 		if not self.console.inputInProgress then
 			if self.req.prompt != "" then self.display.print self.req.prompt, ""
+			self.console.autocompleteCallback = null
 			self.console.startInput
 		end if
 		return
@@ -408,11 +413,43 @@ Shell._updateEditor = function
 end function
 
 //----------------------------------------------------------------------
+// Disks
+//----------------------------------------------------------------------
+
+// A message from mm/DiskBrowser.ms, by way of main.ms.  While it is modal the
+// program waits, as it did in Mini Micro 1 (which blocked on its dialog); the
+// program could not see any input then anyway.
+Shell.diskMessage = function(msg)
+	if msg == "modal on" then
+		self.paused = true
+	else if msg == "modal off" then
+		self.paused = false
+	else
+		parts = msg.split(" ")
+		if parts[0] == "mounted" or parts[0] == "unmounted" then self._fixCurdir parts[1]
+	end if
+end function
+
+// The disk we were in is gone, or is a different disk now: move to the top of
+// the slot if there is still a disk in it, or to the root if not.
+Shell._fixCurdir = function(slot)
+	root = "/" + slot
+	cwd = file.curdir
+	if cwd != root and cwd.indexOf(root + "/") != 0 then return
+	if file.exists(cwd) then return
+	if file.exists(root) then file.setdir root else file.setdir "/"
+end function
+
+//----------------------------------------------------------------------
 // Break
 //----------------------------------------------------------------------
 
 // Control-C.  The console calls this with itself as self, so it can only be a
 // plain function; the shell it belongs to is the module-level one.
+_autocomplete = function(partial)
+	return Autocomplete.suggest(_theShell.interp.globalMap, partial)
+end function
+
 _controlCHandler = function
 	return _theShell.doBreak
 end function

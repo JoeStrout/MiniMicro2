@@ -163,6 +163,7 @@ Editor.Make = function(lines, path=null, saved=true)
 	EditorUI.loadIcons Editor.iconDir
 	EditorUI.loadFonts
 	ui = EditorUI.UI
+	ui.bounds = [Display.screenLeft, Display.screenTop, Display.screenWidth, Display.screenHeight]
 	if _numFont then
 		ui.mono = _numFont
 		ui.monoSize = _numSize
