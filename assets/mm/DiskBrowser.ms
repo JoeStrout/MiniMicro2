@@ -728,6 +728,15 @@ FileDialog.goTyped = function
 	self.setFocus self.nameField
 end function
 
+// Something was dropped on the window: a folder opens, and a file is selected
+// in its folder (if it is one this dialog can pick).
+FileDialog.goToDropped = function
+	path = env.droppedPath(0).replace("\", "/")
+	if not path then return
+	if isDir(path) then self.setDir path else self.setDir parentPath(path), baseName(path)
+	self.setFocus self.nameField
+end function
+
 FileDialog.setFocus = function(f)
 	// Leaving the path field unentered puts it back the way it was.
 	if refEquals(self.focus, self.pathField) and not refEquals(f, self.pathField) then
@@ -1056,7 +1065,9 @@ handleDrops = function
 	dropped = file.droppedFiles
 	if not dropped then return
 	if modal then
-		// Not now; and not later either, once the dialog has closed.
+		// An open file dialog goes where the drop came from; otherwise, not
+		// now, and not later either, once the dialog has closed.
+		if ui isa FileDialog and ui.alert == null then ui.goToDropped
 		env.clearDroppedFiles
 		return
 	end if

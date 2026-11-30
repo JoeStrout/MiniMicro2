@@ -145,8 +145,10 @@ It is the one VM that sees the host file system afterward, so:
   (`/hw`) resolve: `/usr` there is the *host's* `/usr`; ask `file.isMounted`.
 - Its trusted `env` holds `homeDir`, `documentsDir`, `downloadsDir`,
   `desktopDir`, `volumesDir`, `appDataDir` (no environment variables),
-  `mountSource(slot)`, the canonical host path a user disk came from, and
-  `diskActivity(slot)`, "write", "read" or "" since last asked.
+  `mountSource(slot)`, the canonical host path a user disk came from,
+  `diskActivity(slot)`, "write", "read" or "" since last asked, and
+  `droppedPath(index)`, a dropped file's host path (an open file dialog goes
+  to a drop rather than mounting it).
 - While it is modal, other VMs see no input and `Shell.update` does nothing
   (`shell.paused`), as Mini Micro 1 blocked on its dialogs.
 
