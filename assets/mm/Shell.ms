@@ -78,6 +78,10 @@ _childEdit = function
 	yield
 end function
 
+// reboot is the host's restart.  Called in the child it only stops the child
+// and leaves a request (Interp.restartRequested), which _afterSlice carries out.
+_childReboot = @intrinsics.restart
+
 // Host intrinsics /sys/startup.ms expects, which Mini Micro 1 provides from
 // Shell.cs and MiniMicroAPI.cs.  Ours are shims: the file module already does
 // the real work, and the editor does not exist yet.
@@ -178,6 +182,7 @@ Shell.reset = function
 	self.interp.setGlobal "wait", @_childWait
 	self.interp.setGlobal "_run", @_childRun
 	self.interp.setGlobal "_edit", @_childEdit
+	self.interp.setGlobal "reboot", @_childReboot
 	self.interp.setGlobal "_fileReadLines", @_childFileReadLines
 	self.interp.setGlobal "_resetEditorScrollPos", @_childResetEditorScrollPos
 	self.interp.setGlobal "_startupChime", _makeStartupChime(self.bootChime)
@@ -316,6 +321,14 @@ Shell._afterSlice = function
 			self.printLine line
 		end for
 	end if
+
+	// reboot (or restart) in the child: restart the whole host, as Mini Micro 1
+	// reloaded its scene.  Nothing after this line runs.
+	if self.interp.restartRequested then restart
+
+	// As in Mini Micro 1, keys typed at a program that exits do not spill
+	// onto the command line.
+	if self.interp.exitRequested and self.interp.done then key.clear
 
 	err = self.interp.error
 	if err == null then

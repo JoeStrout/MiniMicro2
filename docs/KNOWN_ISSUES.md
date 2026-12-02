@@ -17,14 +17,12 @@ Things that are missing or wrong in Mini Micro 2, and not yet scheduled.
 
 ## Shell and commands
 
-- **`reboot` is not implemented.**
-- **The shell ignores a program's `exit`.**
+- **`env.shell` is ignored.**  Mini Micro 1 runs the program it names
+  whenever another program ends (or exits), until the shell program itself
+  exits (`Shell.cs`, `LaunchShellProgram`).  We seed `env.shell` but never
+  read it.
 - **`http` methods.**  The host has only `http.post`; `http.get` and the rest
   are still to come.
-
-## Files
-
-- **`file.loadImage` fails on JPEG files.**
 
 ## Code
 
