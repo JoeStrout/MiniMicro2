@@ -7,8 +7,6 @@ Things that are missing or wrong in Mini Micro 2, and not yet scheduled.
 - **Image disks.**  Mini Micro 1 can mount a `.png` with a disk embedded in
   it.  Mini Micro 2 cannot yet: decoding one needs host help, since the
   trusted interpreter may not call methods on `RawData`.
-- **The drive list is untested on Windows and Linux.**  The file dialog's
-  "Computer" view lists `env.drives`; only macOS has been tried.
 - **Removable drives on headless Linux.**  The drive list shows what is
   mounted under `/media`, `/run/media` or `/mnt`, which a desktop's
   automounter (udisks) takes care of.  A system without one -- such as a
@@ -34,5 +32,15 @@ Things that are missing or wrong in Mini Micro 2, and not yet scheduled.
 
 ## Code
 
-- **The code editor's find panel has its own scroll bar.**  It could use the
-  shared `ScrollBar` in `mm/Widgets.ms` instead.
+- **Stand-ins for Unity's built-in sprites.**  MM1 used Unity's `UISprite`
+  (fileID 10905, a 9-sliced rounded box) and `Checkmark` (10901) in places;
+  they are not files in the MM1 project, so we draw substitutes.  Either
+  export them from Unity or draw lookalikes as PNGs in `/hw`.  Where:
+  - checkboxes (Auto-Save, the find results list): `Widgets.drawCheckbox`
+    draws a hard-edged square and a two-line tick;
+  - the toolbar's help tag (`UISprite` tinted yellow), drawn as a rounded rect.
+- **The editor scrolls too far right.**  `Editor.maxLineWidth` guesses the
+  widest line as 1.5 times its length in characters (for tabs), so a line
+  without tabs gets half again the room it needs, and the far end of the
+  horizontal scroll is empty.  Measuring expanded columns (`colAt`) would be
+  exact, but wants caching rather than a pass over every line each frame.

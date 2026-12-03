@@ -70,8 +70,6 @@ theme.text = [45, 45, 45, 255]
 theme.lineNumber = [170, 170, 170, 255]
 theme.selection = [168, 200, 255, 255]
 theme.caret = [0, 0, 0, 255]
-theme.scrollTrack = [243, 244, 243, 255]
-theme.scrollThumb = [190, 190, 190, 255]
 theme.unmatched = [255, 0, 0, 255]
 theme.style = {}
 theme.style.keyword = [170, 68, 170, 255]
@@ -92,19 +90,11 @@ theme.paren = [[0, 0, 204, 255]]
 theme.square = [[26, 26, 128, 255]]
 theme.brace = [[68, 68, 170, 255]]
 
-_min = function(a, b)
-	if a < b then return a else return b
-end function
-
-_max = function(a, b)
-	if a > b then return a else return b
-end function
-
-_clamp = function(x, lo, hi)
-	if x < lo then return lo
-	if x > hi then return hi
-	return x
-end function
+// The general helpers, from Widgets by way of EditorUI (a module imported
+// again here would be a second copy).
+for _name in ["_min", "_max", "_clamp", "_inRect", "keyHit", "isTokenChar"]
+	locals[_name] = @EditorUI.Widgets[_name]
+end for
 
 _blank = function(s)
 	for c in s
@@ -133,19 +123,13 @@ _before = function(a, b)
 	return a[0] < b[0] or (a[0] == b[0] and a[1] < b[1])
 end function
 
-_isTokenChar = @EditorUI.isTokenChar
-
-_keyHit = function(k)
-	return rl.IsKeyPressed(k) or rl.IsKeyPressedRepeat(k)
-end function
-
 //----------------------------------------------------------------------
 
 Editor = {}
 Editor.fontPath = "/hw/fonts/MiniMicro-Regular.ttf"
 Editor.tabWidth = 4
 Editor.undoLimit = 20
-Editor.toolbarHeight = 36
+Editor.toolbarHeight = 37		// MM1's 40, less the 3 its panel sat above our screen
 Editor.scrollbarSize = 17
 Editor.gutterWidth = 57
 Editor.lineHeight = 26
@@ -189,7 +173,8 @@ Editor.Make = function(lines, path=null, saved=true)
 	noob.menu = null
 	noob.focus = null			// null for the code, "find" for the find panel
 	noob._status = null
-	noob._scrollDrag = null
+	noob.vBar = EditorUI.CodeScrollBar.Make([0, 0, Editor.scrollbarSize, 0])
+	noob.hBar = EditorUI.CodeScrollBar.Make([0, 0, 0, Editor.scrollbarSize], true)
 	noob._revertTo = [lines[:], noob.dirty]
 	noob._undo = []
 	noob._undoPos = -1
@@ -906,10 +891,10 @@ Editor.moveCursor = function(dChar, dLine, allTheWay, shift, byWord)
 			if dChar < 0 then self._advance -1
 			c = self._charAt(p)
 			line = p[0]
-			while not _isTokenChar(c, st) and p[0] == line and self._advance(dChar)
+			while not isTokenChar(c, st) and p[0] == line and self._advance(dChar)
 				c = self._charAt(p)
 			end while
-			while _isTokenChar(c, st) and self._advance(dChar)
+			while isTokenChar(c, st) and self._advance(dChar)
 				c = self._charAt(p)
 			end while
 			if dChar < 0 and (p[0] > 0 or p[1] > 0) then self._advance 1
@@ -1166,82 +1151,30 @@ Editor._extendSelection = function(forward)
 	end if
 end function
 
-_inRect = function(p, r)
-	return r[0] <= p.x < r[0] + r[2] and r[1] <= p.y < r[1] + r[3]
-end function
-
-Editor._vThumb = function
-	codeH = self.codeHeight
-	total = (self.lines.len + 1) * self.lineHeight
-	if total <= codeH then return null
-	th = _max(20, codeH * codeH / total)
-	ty = self.codeTop + (codeH - th) * self.scrollY / self.maxScrollY
-	return [self.codeLeft + self.codeWidth + 3, ty, self.scrollbarSize - 6, th]
-end function
-
-Editor._hThumb = function
-	viewW = self.codeWidth - self.gutterWidth
-	totalW = self.maxLineWidth
-	if totalW <= viewW then return null
-	tw = _max(20, viewW * viewW / totalW)
-	tx = self.codeLeft + self.gutterWidth + (viewW - tw) * _min(1, self.scrollX / (totalW - viewW))
-	return [tx, self.codeTop + self.codeHeight + 3, tw, self.scrollbarSize - 6]
-end function
-
-// Scrollbars: drag the thumb, or click the track to page.
-Editor._handleScrollbars = function(inp)
-	m = inp.mouse
+// Fit the scroll bars to the code area and the editor's scroll position.
+// The line numbers are part of what scrolls sideways.
+Editor._layoutScrollbars = function
 	ss = self.scrollbarSize
-	if self._scrollDrag then
-		d = self._scrollDrag
-		if not inp.down then
-			self._scrollDrag = null
-		else if d[0] == "v" then
-			t = self._vThumb
-			if t then
-				span = self.codeHeight - t[3]
-				self.scrollY = _clamp(d[2] + (m.y - d[1]) * self.maxScrollY / span, 0, self.maxScrollY)
-			end if
-		else
-			t = self._hThumb
-			if t then
-				viewW = self.codeWidth - self.gutterWidth
-				maxX = self.maxLineWidth - viewW
-				self.scrollX = _clamp(d[2] + (m.x - d[1]) * maxX / (viewW - t[2]), 0, maxX)
-			end if
-		end if
-		return true
-	end if
-	if not inp.pressed then return false
-	vTrack = [self.codeLeft + self.codeWidth, self.codeTop, ss, self.codeHeight]
-	hTrack = [self.codeLeft, self.codeTop + self.codeHeight, self.codeWidth, ss]
-	if _inRect(m, vTrack) then
-		t = self._vThumb
-		if t == null then return true
-		if m.y < t[1] then
-			self.scrollY = _max(0, self.scrollY - self.codeHeight)
-		else if m.y >= t[1] + t[3] then
-			self.scrollY = _min(self.maxScrollY, self.scrollY + self.codeHeight)
-		else
-			self._scrollDrag = ["v", m.y, self.scrollY]
-		end if
-		return true
-	end if
-	if _inRect(m, hTrack) then
-		t = self._hThumb
-		if t == null then return true
-		viewW = self.codeWidth - self.gutterWidth
-		maxX = self.maxLineWidth - viewW
-		if m.x < t[0] then
-			self.scrollX = _max(0, self.scrollX - viewW)
-		else if m.x >= t[0] + t[2] then
-			self.scrollX = _min(maxX, self.scrollX + viewW)
-		else
-			self._scrollDrag = ["h", m.x, self.scrollX]
-		end if
-		return true
-	end if
-	return false
+	codeH = self.codeHeight
+	v = self.vBar
+	v.rect = [self.codeLeft + self.codeWidth, self.codeTop, ss, codeH]
+	v.view = codeH
+	v.content = (self.lines.len + 1) * self.lineHeight
+	v.scroll = self.scrollY
+	h = self.hBar
+	h.rect = [self.codeLeft, self.codeTop + codeH, self.codeWidth, ss]
+	h.view = self.codeWidth
+	h.content = self.gutterWidth + self.maxLineWidth
+	h.scroll = self.scrollX
+end function
+
+// Drag a thumb, or click a track to page.  True if a scroll bar has the mouse.
+Editor._handleScrollbars = function(inp)
+	self._layoutScrollbars
+	if not (self.vBar.handleMouse(inp) or self.hBar.handleMouse(inp)) then return false
+	self.scrollY = self.vBar.scroll
+	self.scrollX = self.hBar.scroll
+	return true
 end function
 
 Editor._handleMouse = function(inp)
@@ -1254,7 +1187,7 @@ Editor._handleMouse = function(inp)
 	wheel = inp.wheel
 	if inCode and (wheel.x != 0 or wheel.y != 0) then
 		self.scrollY = _clamp(self.scrollY - wheel.y * self.lineHeight * 3, 0, self.maxScrollY)
-		self.scrollX = _clamp(self.scrollX - wheel.x * self.charWidth * 3, 0, self.maxLineWidth)
+		self.scrollX = _clamp(self.scrollX - wheel.x * self.charWidth * 3, 0, self.hBar.maxScroll)
 	end if
 
 	if inp.pressed and inCode then
@@ -1335,7 +1268,7 @@ Editor.update = function
 	end if
 
 	if self.focus == null then self._handleKeys inp
-	if not mouseTaken or self._dragging or self._scrollDrag then self._handleMouse inp
+	if not mouseTaken or self._dragging or self.vBar.dragging or self.hBar.dragging then self._handleMouse inp
 end function
 
 Editor._handleKeys = function(inp)
@@ -1344,10 +1277,10 @@ Editor._handleKeys = function(inp)
 	cmd = inp.cmd
 	byWord = inp.alt or ctrl
 
-	if _keyHit(rl.KEY_LEFT) then self.moveCursor -1, 0, cmd, shift, byWord
-	if _keyHit(rl.KEY_RIGHT) then self.moveCursor 1, 0, cmd, shift, byWord
-	if _keyHit(rl.KEY_UP) then self.moveCursor 0, -1, cmd, shift, byWord
-	if _keyHit(rl.KEY_DOWN) then self.moveCursor 0, 1, cmd, shift, byWord
+	if keyHit(rl.KEY_LEFT) then self.moveCursor -1, 0, cmd, shift, byWord
+	if keyHit(rl.KEY_RIGHT) then self.moveCursor 1, 0, cmd, shift, byWord
+	if keyHit(rl.KEY_UP) then self.moveCursor 0, -1, cmd, shift, byWord
+	if keyHit(rl.KEY_DOWN) then self.moveCursor 0, 1, cmd, shift, byWord
 	if rl.IsKeyPressed(rl.KEY_HOME) then
 		if ctrl then self.moveCursor 0, -1, true, shift else self.moveCursor -1, 0, true, shift
 	end if
@@ -1355,15 +1288,15 @@ Editor._handleKeys = function(inp)
 		if ctrl then self.moveCursor 0, 1, true, shift else self.moveCursor 1, 0, true, shift
 	end if
 	page = self.codeHeight
-	if _keyHit(rl.KEY_PAGE_UP) then self.scrollY = _max(0, self.scrollY - page)
-	if _keyHit(rl.KEY_PAGE_DOWN) then self.scrollY = _min(self.maxScrollY, self.scrollY + page)
+	if keyHit(rl.KEY_PAGE_UP) then self.scrollY = _max(0, self.scrollY - page)
+	if keyHit(rl.KEY_PAGE_DOWN) then self.scrollY = _min(self.maxScrollY, self.scrollY + page)
 
-	if _keyHit(rl.KEY_ENTER) or _keyHit(rl.KEY_KP_ENTER) then
+	if keyHit(rl.KEY_ENTER) or keyHit(rl.KEY_KP_ENTER) then
 		if shift then self.insertWithEnder else self.setSelText LF
 	end if
-	if _keyHit(rl.KEY_BACKSPACE) then self.deleteBack byWord
-	if _keyHit(rl.KEY_DELETE) then self.deleteForward byWord
-	if _keyHit(rl.KEY_TAB) then self.handleTab shift
+	if keyHit(rl.KEY_BACKSPACE) then self.deleteBack byWord
+	if keyHit(rl.KEY_DELETE) then self.deleteForward byWord
+	if keyHit(rl.KEY_TAB) then self.handleTab shift
 	if rl.IsKeyPressed(rl.KEY_ESCAPE) and self.findPanel then self.closeFind
 
 	if inp.mod then
@@ -1469,7 +1402,7 @@ Editor.draw = function
 			else
 				x1 = left + codeW
 			end if
-			if i != selA[0] then x0 = _max(left + self.gutterWidth - 4, x0)
+			if i != selA[0] then x0 -= 4		// as MM1 did, to cover the caret at column 0
 			rl.DrawRectangle x0, y - 2, x1 - x0, lh, theme.selection
 		end if
 
@@ -1504,21 +1437,18 @@ Editor.draw = function
 		end if
 	end for
 
-	// The gutter is drawn over the text, so text scrolled left goes under it.
-	rl.DrawRectangle left, codeTop, self.gutterWidth - 4, codeH, theme.background
+	// Line numbers scroll sideways with the text, as in MM1.
 	for i in range(first, last, 1)
 		if i < 0 then continue
 		num = str(i + 1)
 		num = "0" * _max(0, 5 - num.len) + num
-		rl.DrawTextEx _numFont, num, [left + 2, textY0 + i * lh + numDY], _numSize, 0, theme.lineNumber
+		rl.DrawTextEx _numFont, num, [left + 2 - self.scrollX, textY0 + i * lh + numDY], _numSize, 0, theme.lineNumber
 	end for
 
 	// Caret: blinks, but stays solid for a moment after anything moves it.
 	if self.focus == null and not hasSel and ((time - self._caretTime) % 1 < 0.6) then
 		cx = textLeft - self.scrollX + self.colAt(self.pos) * cw
-		if cx >= textLeft - 1 then
-			rl.DrawRectangle cx - 1, textY0 + self.pos[0] * lh - 2, 2, lh, theme.caret
-		end if
+		rl.DrawRectangle cx - 1, textY0 + self.pos[0] * lh - 2, 2, lh, theme.caret
 	end if
 	rl.EndScissorMode
 
@@ -1535,17 +1465,11 @@ Editor.draw = function
 end function
 
 Editor._drawScrollbars = function
-	ss = self.scrollbarSize
-	codeTop = self.codeTop
-	codeH = self.codeHeight
-	codeW = self.codeWidth
-	left = self.codeLeft
-	rl.DrawRectangle left + codeW, codeTop, ss, codeH, theme.scrollTrack
-	t = self._vThumb
-	if t then EditorUI.roundRect t, 5, theme.scrollThumb
-	rl.DrawRectangle left, codeTop + codeH, codeW + ss, ss, theme.scrollTrack
-	t = self._hThumb
-	if t then EditorUI.roundRect t, 5, theme.scrollThumb
+	self._layoutScrollbars
+	self.vBar.draw
+	self.hBar.draw
+	ss = self.scrollbarSize		// (the corner)
+	rl.DrawRectangle self.codeLeft + self.codeWidth, self.hBar.rect[1], ss, ss, self.hBar.track
 end function
 
 return Editor

@@ -36,7 +36,6 @@ pal.fieldBorder = [140, 140, 140, 255]
 pal.focusRing = [90, 140, 240, 255]
 pal.selection = [168, 200, 255, 255]
 pal.hilite = [70, 110, 220, 255]
-pal.toggleOn = [150, 165, 225, 255]
 pal.error = [204, 0, 0, 255]
 pal.tag = [255, 255, 225, 255]
 pal.shadow = [0, 0, 0, 60]
@@ -251,8 +250,8 @@ sprites = {}
 sprites.dialog = [[0, 0, 256, 144], [35, 53, 40, 45]]
 sprites.button = [[0, 144, 128, 48], [35, 23, 34, 24]]
 sprites.listHeader = [[131, 145, 48, 47], [20, 20, 20, 20]]
-sprites.bevelUp = [[0, 193, 64, 63], [0, 0, 0, 0]]
-sprites.bevelDown = [[65, 193, 64, 63], [0, 0, 0, 0]]
+sprites.bevelUp = [[0, 193, 64, 63], [21, 20, 21, 19]]
+sprites.bevelDown = [[65, 193, 64, 63], [19, 20, 19, 19]]
 sprites.thumb = [[206, 142, 25, 30], [0, 0, 0, 0]]
 
 // Draw a nine-slice sprite: corners keep their size (at scale sc), edges and
@@ -491,9 +490,9 @@ TextField.draw = function(focused)
 end function
 
 //----------------------------------------------------------------------
-// Button: "push" (a labeled pill), "tool" (a toolbar icon), "toggle" (an
-// icon that stays down), "bevel" (an icon on MM1's square bevel), or "flat"
-// (a plain white box, with an icon or a label)
+// Button: "push" (a labeled pill), "tool" (a toolbar icon), "bevel" (an icon
+// on MM1's square bevel), "toggle" (a bevel that stays down while on), or
+// "flat" (a plain white box, with an icon or a label)
 //----------------------------------------------------------------------
 
 Button = {}
@@ -503,6 +502,7 @@ Button.style = "push"
 Button.icon = null			// key into UI.icons
 Button.src = null			// part of the icon texture, or null for all of it
 Button.iconInset = 0		// bevel and flat buttons: from the edge to the icon
+Button.iconSize = null		// bevels: a centered square this size instead
 Button.iconTint = null		// null for white (as the icon was drawn)
 Button.enabled = true
 Button.tint = [255, 255, 255, 255]	// for push buttons; dialogs use a light blue
@@ -588,26 +588,38 @@ Button.draw = function
 		if self.label then drawTextCentered self.label, r, tc, self.size
 		return
 	end if
-	if self.style == "bevel" then
-		if down then sp = sprites.bevelDown else sp = sprites.bevelUp
-		if self.enabled then c = pal.white else c = [255, 255, 255, 128]
-		nineSlice sp, r, c
-		i = self.iconInset
-		if self.icon then self._drawIcon [r[0] + i, r[1] + i, r[2] - i*2, r[3] - i*2]
+	if self.style == "bevel" or self.style == "toggle" then
+		// MM1's ToggleButton swapped in the down sprite while on; Unity's
+		// color tint dims either to 96% under the mouse and 78% pressed.
+		if self.style == "toggle" then sunk = self.on else sunk = down
+		if sunk then sp = sprites.bevelDown else sp = sprites.bevelUp
+		c = pal.white
+		if not self.enabled then
+			c = [255, 255, 255, 128]
+		else if down then
+			c = _shade(c, 0.784)
+		else if over and self.style == "toggle" then
+			c = _shade(c, 0.96)
+		end if
+		nineSlice sp, r, c, self.spriteScale
+		if self.icon then
+			if self.iconSize then
+				s = self.iconSize
+				self._drawIcon [r[0] + floor((r[2] - s) / 2), r[1] + floor((r[3] - s) / 2), s, s]
+			else
+				i = self.iconInset
+				self._drawIcon [r[0] + i, r[1] + i, r[2] - i*2, r[3] - i*2]
+			end if
+		end if
 		if self.enabled then tc = pal.text else tc = self.dimColor
 		if self.label then drawTextCentered self.label, r, tc, self.size
 		return
 	end if
-	if self.style == "toggle" then
-		if self.on then c = pal.toggleOn else c = pal.white
-		rl.DrawRectangle r[0], r[1], r[2], r[3], c
-		rl.DrawRectangleLines r[0], r[1], r[2], r[3], pal.border
-	else if self.enabled and over then
+	if self.enabled and over then
 		if self._pressed then c = [0, 0, 0, 40] else c = [255, 255, 255, 90]
 		roundRect r, 6, c
 	end if
-	inset = 1 * (self.style == "toggle")
-	self._drawIcon [r[0] + inset, r[1] + inset, r[2] - inset*2, r[3] - inset*2]
+	self._drawIcon r
 end function
 
 //----------------------------------------------------------------------
@@ -749,12 +761,13 @@ Menu.draw = function
 end function
 
 //----------------------------------------------------------------------
-// ScrollBar: a vertical one, for content taller than its view.  The owner
-// sets rect (the track), content and view (heights), and reads scroll.
+// ScrollBar: for content longer than its view, vertical or horizontal.  The
+// owner sets rect (the track), content and view (lengths), and reads scroll.
 //----------------------------------------------------------------------
 
 ScrollBar = {}
 ScrollBar.rect = [0, 0, 16, 100]
+ScrollBar.horizontal = false
 ScrollBar.content = 0
 ScrollBar.view = 100
 ScrollBar.scroll = 0
@@ -765,10 +778,11 @@ ScrollBar.track = pal.scrollTrack
 ScrollBar.thumbColor = pal.scrollThumb
 ScrollBar._drag = null
 
-ScrollBar.Make = function(rect)
+ScrollBar.Make = function(rect, horizontal=false)
 	sb = new self
 	sb.rect = rect
-	sb.view = rect[3]
+	sb.horizontal = horizontal
+	sb.view = rect[3 - horizontal]
 	return sb
 end function
 
@@ -780,6 +794,10 @@ ScrollBar.scrollBy = function(d)
 	self.scroll = _clamp(self.scroll + d, 0, self.maxScroll)
 end function
 
+ScrollBar.dragging = function
+	return self._drag != null
+end function
+
 // Scroll just enough to show content from y to y + h.
 ScrollBar.reveal = function(y, h)
 	if y < self.scroll then self.scroll = y
@@ -787,26 +805,32 @@ ScrollBar.reveal = function(y, h)
 	self.scrollBy 0
 end function
 
-// The thumb's rect, or null when everything fits.
+// The thumb's rect, or null when everything fits.  (Its owner may scroll past
+// the end, as the editor does to show the caret; the thumb stops there.)
 ScrollBar.thumbRect = function
 	t = self.rect
 	if self.content <= self.view then return null
-	th = _max(self.minThumb, t[3] * self.view / self.content)
-	ty = t[1] + (t[3] - th) * self.scroll / self.maxScroll
+	a = 1 - self.horizontal		// the axis it runs along: 0 for x, 1 for y
+	len = t[a + 2]
+	th = _max(self.minThumb, len * self.view / self.content)
+	pos = t[a] + (len - th) * _min(1, self.scroll / self.maxScroll)
 	i = self.thumbInset
-	return [t[0] + i, ty, t[2] - i*2, th]
+	if self.horizontal then return [pos, t[1] + i, th, t[3] - i*2]
+	return [t[0] + i, pos, t[2] - i*2, th]
 end function
 
 // Drag the thumb, or click the track to page.  True if it has the mouse.
 ScrollBar.handleMouse = function(inp)
+	if self.horizontal then m = inp.mouse.x else m = inp.mouse.y
+	a = 1 - self.horizontal
 	if self._drag then
 		if not inp.down then
 			self._drag = null
 		else
 			thumb = self.thumbRect
 			if thumb then
-				span = self.rect[3] - thumb[3]
-				self.scroll = _clamp(self._drag[1] + (inp.mouse.y - self._drag[0]) * self.maxScroll / span, 0, self.maxScroll)
+				span = self.rect[a + 2] - thumb[a + 2]
+				self.scroll = _clamp(self._drag[1] + (m - self._drag[0]) * self.maxScroll / span, 0, self.maxScroll)
 			end if
 		end if
 		return true
@@ -816,12 +840,12 @@ ScrollBar.handleMouse = function(inp)
 	if thumb == null then return true
 	page = self.page
 	if page == null then page = self.view
-	if inp.mouse.y < thumb[1] then
+	if m < thumb[a] then
 		self.scrollBy -page
-	else if inp.mouse.y >= thumb[1] + thumb[3] then
+	else if m >= thumb[a] + thumb[a + 2] then
 		self.scrollBy page
 	else
-		self._drag = [inp.mouse.y, self.scroll]
+		self._drag = [m, self.scroll]
 	end if
 	return true
 end function
@@ -830,7 +854,7 @@ ScrollBar.draw = function
 	t = self.rect
 	rl.DrawRectangle t[0], t[1], t[2], t[3], self.track
 	thumb = self.thumbRect
-	if thumb then roundRect thumb, thumb[2] / 2, self.thumbColor
+	if thumb then roundRect thumb, _min(thumb[2], thumb[3]) / 2, self.thumbColor
 end function
 
 //----------------------------------------------------------------------

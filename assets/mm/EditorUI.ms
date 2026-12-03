@@ -4,7 +4,7 @@
 // NavigateMenu.cs, FindResultsList.cs and the dialogs), drawn with raylib
 // primitives where MM1 had Unity prefabs.
 //
-// The general widgets (TextField, Button, Menu, Dialog) and the text helpers
+// The general widgets (TextField, Button, Menu, ScrollBar, Dialog) and the text helpers
 // are in Widgets, shared with DiskBrowser; what is here is the editor's own.
 // Widgets know nothing of the editor.  The editor reads input once a frame
 // (readInput) and hands it to whichever widget has the mouse or the keyboard;
@@ -34,6 +34,12 @@ TextField = Widgets.TextField
 Button = Widgets.Button
 Menu = Widgets.Menu
 Dialog = Widgets.Dialog
+
+// The scroll bars beside code, and under it: MM1's editor colors, a little
+// lighter than the dialogs'.
+CodeScrollBar = new Widgets.ScrollBar
+CodeScrollBar.track = [243, 244, 243, 255]
+CodeScrollBar.thumbColor = [190, 190, 190, 255]
 
 // MM1 drew its UI in Lucida Grande, at two sizes; DejaVuSans is the nearest
 // we can ship.  Only code, line numbers and paths are monospaced.
@@ -65,6 +71,10 @@ drawMonoIn = function(s, x, r, c=null)
 	drawMono s, x, r[1] + floor((r[3] - UI.monoSize) / 2), c
 end function
 
+monoWidth = function(s)
+	return s.len * UI.charW
+end function
+
 // Shorten monospaced s from the left to fit in width w.
 fitLeft = function(s, w)
 	n = floor(w / UI.charW)
@@ -76,25 +86,34 @@ end function
 // Toolbar
 //----------------------------------------------------------------------
 
-// [command, icon, title, shortcut, center x], laid out as in MM1.
+// [command, icon, title, shortcut, center x], as in MM1's scene: from its
+// editor panel's left, not ours (see Toolbar.mm1Origin).
 _toolDefs = [
-  ["close", "Close", "Close", "^W", 21],
-  ["save", "Save", "Save", "^S", 59],
-  ["revert", "Revert", "Revert", "", 98],
-  ["run", "RunButton", "Close & Run", "^R", 159],
-  ["undo", "Undo", "Undo", "^Z", 221],
-  ["redo", "Redo", "Redo", "Shift-^Z", 259],
-  ["cut", "Cut", "Cut", "^X", 319],
-  ["copy", "Copy", "Copy", "^C", 358],
-  ["paste", "Paste", "Paste", "^V", 399],
-  ["find", "Find", "Find/Replace", "^F", 460],
-  ["navigate", "Jump", "Navigate", "", 500],
-  ["code", "Insert", "Code", "", 540],
-  ["help", "Help", "Help", "^?", 943]]
+  ["close", "Close", "Close", "^W", 22],
+  ["save", "Save", "Save", "^S", 62],
+  ["revert", "Revert", "Revert", "", 102],
+  ["run", "RunButton", "Close & Run", "^R", 162],
+  ["undo", "Undo", "Undo", "^Z", 222],
+  ["redo", "Redo", "Redo", "Shift-^Z", 262],
+  ["cut", "Cut", "Cut", "^X", 322],
+  ["copy", "Copy", "Copy", "^C", 362],
+  ["paste", "Paste", "Paste", "^V", 402],
+  ["find", "Find", "Find/Replace", "^F", 462],
+  ["navigate", "Jump", "Navigate", "", 502],
+  ["code", "Insert", "Code", "", 542],
+  ["help", "Help", "Help", "^?", 946]]
 
 Toolbar = {}
-Toolbar.pathX = 569
+// With the bezel, MM1's editor panel sat 4 pixels left of our screen rect and 3
+// above it, so its toolbar positions are offset by this to land on the same
+// window pixels.
+Toolbar.mm1Origin = [-4, -3]
+Toolbar.pathX = 566
 Toolbar.autoSaveX = 815
+// The icons are drawn at 2x; at exactly half size each screen pixel is an even
+// 2x2 block of the art, as in MM1.  MM1 centered them a pixel below the middle
+// of its 40-pixel bar.
+Toolbar.iconSize = 36
 
 Toolbar.Make = function
 	tb = new Toolbar
@@ -110,26 +129,35 @@ Toolbar.Make = function
 	end for
 	tb.autoSave = {"rect": [0, 0, 0, 0], "visible": false}
 	tb.hover = null
-	tb._clipTime = -99
 	tb._canPaste = false
+	tb._recheckClip = true
+	tb._wasFocused = false
 	return tb
 end function
 
 Toolbar.layout = function(ed)
 	left = Display.screenLeft
 	top = Display.screenTop
+	s = self.iconSize
+	x0 = left + self.mm1Origin[0]
+	y0 = top + self.mm1Origin[1]
 	for b in self.buttons
-		b.rect = [left + b.cx - 16, top + 2, 32, 32]
+		b.rect = [x0 + b.cx - s/2, y0 + 21 - s/2, s, s]
 	end for
-	self.autoSave.rect = [left + self.autoSaveX, top + 8, 106, 20]
+	self.autoSave.rect = [left + self.autoSaveX, y0 + 10, 106, 20]
 	self.autoSave.visible = (ed.path != null and ed.path != "")
 end function
 
 Toolbar.refresh = function(ed, inp)
-	// Reading the system clipboard is not free; twice a second is plenty.
-	if time - self._clipTime > 0.5 then
-		self._clipTime = time
-		self._canPaste = (rl.GetClipboardText != "")
+	// Reading a clipboard that holds no text makes GLFW log a warning, so read
+	// it only when it may have changed: another app can change it only while
+	// we are in the background, and we only by copying.
+	focused = rl.IsWindowFocused
+	if focused and not self._wasFocused then self._recheckClip = true
+	self._wasFocused = focused
+	if self._recheckClip then
+		self._recheckClip = false
+		self._canPaste = (rl.GetClipboardText != null and rl.GetClipboardText != "")
 	end if
 	for b in self.buttons
 		if b.cmd == "undo" then b.enabled = ed.canUndo
@@ -162,6 +190,10 @@ Toolbar.update = function(ed, inp)
 		ed.setAutoSave not ed.autoSave
 	end if
 	if result == "save" and inp.shift then result = "saveAs"
+	// A copy or cut is handled after this, so look at the clipboard next frame.
+	// (The code goes by the key's letter, the fields by its US position.)
+	if result == "copy" or result == "cut" then self._recheckClip = true
+	if inp.mod and (chord("c") or chord("x") or ed._chord("c") or ed._chord("x")) then self._recheckClip = true
 	return result
 end function
 
@@ -200,7 +232,7 @@ Toolbar.drawTag = function(ed)
 	s = b.title
 	if b.shortcut then s += " (" + b.shortcut + ")"
 	w = textWidth(s) + 16
-	x = b.rect[0] + 16 - w / 2
+	x = b.rect[0] + (b.rect[2] - w) / 2
 	x = _clamp(x, Display.screenLeft, Display.screenLeft + Display.screenWidth - w)
 	r = [round(x), Display.screenTop + ed.toolbarHeight + 2, w, 24]
 	roundRect [r[0] + 2, r[1] + 3, r[2], r[3]], 5, pal.shadow
@@ -546,6 +578,7 @@ FindPanel = {}
 FindPanel.height = 244
 FindPanel.rowH = 24
 FindPanel.listTop = 40		// from the panel's top
+FindPanel.headerH = 22		// the list's column headers
 FindPanel.scrollbarSize = 17
 
 FindPanel.Make = function(ed)
@@ -557,20 +590,23 @@ FindPanel.Make = function(ed)
 	p.replField.placeholder = "Enter replacement text..."
 	p.field = p.findField
 	p.toggles = []
-	srcs = [[0, 0, 66, 64], [66, 0, 66, 64], [132, 0, 66, 64]]
+	// From MM1's scene: 64x64 sprites, drawn at 28 (32 for the last) on a
+	// bevel whose borders are full size, as far as 34x30 has room for.
 	titles = ["Match Case", "Whole Words", "Selection Only"]
 	for i in range(0, 2)
 		b = Button.Make("", "toggle")
 		b.icon = "SearchOptIcons"
-		b.src = srcs[i]
+		b.src = [i * 64, 0, 64, 64]
+		b.iconSize = 28 + 4 * (i == 2)
+		b.spriteScale = 1
 		b.title = titles[i]
 		p.toggles.push b
 	end for
 	p.replBtn = Button.Make("Replace 0")
 	p.results = []
 	p.status = "Text"
-	p.scroll = 0
 	p.selRow = -1
+	p.scrollBar = CodeScrollBar.Make([0, 0, p.scrollbarSize, 0])
 	p.layout
 	p.search ed
 	return p
@@ -586,13 +622,25 @@ FindPanel.layout = function
 	x = left + 9 + textWidth("Find:", UI.smallSize) + 6
 	self.findField.rect = [x, t + 8, 334 - 8 - x + left, 24]
 	for i in range(0, 2)
-		self.toggles[i].rect = [left + 334 + i * 36, t + 6, 32, 28]
+		self.toggles[i].rect = [left + 331 + i * 36, t + 6, 34, 30]
 	end for
 	self.replLabelX = left + 451
 	x = self.replLabelX + textWidth("Replace with:", UI.smallSize) + 6
 	self.replBtn.rect = [left + 852, t + 8, 102, 24]
 	self.replField.rect = [x, t + 8, self.replBtn.rect[0] - 10 - x, 24]
 	self.listRect = [left, t + self.listTop, Display.screenWidth, self.height - self.listTop]
+	lr = self.listRect
+	sb = self.scrollBar
+	sb.rect = [lr[0] + lr[2] - self.scrollbarSize, lr[1] + self.headerH, self.scrollbarSize, lr[3] - self.headerH]
+	sb.view = sb.rect[3]
+	sb.page = sb.view - self.rowH
+end function
+
+// The rows' area: the list less its header and scroll bar.
+FindPanel.rowsRect = function
+	lr = self.listRect
+	h = self.headerH
+	return [lr[0], lr[1] + h, lr[2] - self.scrollbarSize, lr[3] - h]
 end function
 
 FindPanel.checkedCount = function
@@ -616,7 +664,8 @@ end function
 
 FindPanel.search = function(ed)
 	self.results = []
-	self.scroll = 0
+	self.scrollBar.scroll = 0
+	self.scrollBar.content = 0
 	self.selRow = -1
 	pat = self.findField.text
 	if pat == "" then
@@ -654,6 +703,7 @@ FindPanel.search = function(ed)
 		end while
 	end for
 	n = self.results.len
+	self.scrollBar.content = n * self.rowH
 	self.status = n + " occurrence" + "s" * (n != 1) + " found"
 end function
 
@@ -686,64 +736,13 @@ FindPanel.replace = function(ed)
 	self.status = count + " occurrence" + "s" * (count != 1) + " replaced"
 end function
 
-FindPanel._maxScroll = function
-	return _max(0, self.results.len * self.rowH - self.listRect[3] + 22)
-end function
-
-// The scrollbar's track and thumb rects; the thumb is null when everything fits.
-FindPanel._scrollRects = function
-	lr = self.listRect
-	sb = self.scrollbarSize
-	track = [lr[0] + lr[2] - sb, lr[1] + 22, sb, lr[3] - 22]
-	total = self.results.len * self.rowH
-	if total <= track[3] then return [track, null]
-	th = _max(20, track[3] * track[3] / total)
-	ty = track[1] + (track[3] - th) * self.scroll / self._maxScroll
-	return [track, [track[0] + 3, ty, sb - 6, th]]
-end function
-
-// Drag the thumb, or click the track to page.  True if the scrollbar has the mouse.
-FindPanel._handleScrollbar = function(inp)
-	if self._drag then
-		if not inp.down then
-			self._drag = null
-		else
-			sr = self._scrollRects
-			if sr[1] then
-				span = sr[0][3] - sr[1][3]
-				self.scroll = _clamp(self._drag[1] + (inp.mouse.y - self._drag[0]) * self._maxScroll / span, 0, self._maxScroll)
-			end if
-		end if
-		return true
-	end if
-	if not inp.pressed then return false
-	sr = self._scrollRects
-	if not _inRect(inp.mouse, sr[0]) then return false
-	thumb = sr[1]
-	if thumb == null then return true
-	page = sr[0][3] - self.rowH
-	if inp.mouse.y < thumb[1] then
-		self.scroll = _max(0, self.scroll - page)
-	else if inp.mouse.y >= thumb[1] + thumb[3] then
-		self.scroll = _min(self._maxScroll, self.scroll + page)
-	else
-		self._drag = [inp.mouse.y, self.scroll]
-	end if
-	return true
-end function
-FindPanel._drag = null
-
 FindPanel.selectRow = function(ed, i)
 	if i < 0 or i >= self.results.len then return
 	self.selRow = i
 	m = self.results[i]
 	ed.jumpToLine m.line - 4
 	ed.setSelection [m.line, m.start], [m.line, m.start + m.len]
-	// Keep the row in view, too.
-	y = i * self.rowH
-	visH = self.listRect[3] - 22
-	if y < self.scroll then self.scroll = y
-	if y + self.rowH > self.scroll + visH then self.scroll = y + self.rowH - visH
+	self.scrollBar.reveal i * self.rowH, self.rowH		// keep the row in view, too
 end function
 
 // Returns true if the mouse was the panel's this frame.
@@ -769,14 +768,14 @@ FindPanel.update = function(ed, inp)
 	if self.replBtn.handleMouse(inp) then self.replace ed
 
 	lr = self.listRect
-	rows = [lr[0], lr[1] + 22, lr[2] - self.scrollbarSize, lr[3] - 22]
-	if _inRect(inp.mouse, lr) and inp.wheel.y != 0 then
-		self.scroll = _clamp(self.scroll - inp.wheel.y * self.rowH * 2, 0, self._maxScroll)
-	end if
+	rows = self.rowsRect
+	sb = self.scrollBar
+	if _inRect(inp.mouse, lr) and inp.wheel.y != 0 then sb.scrollBy -inp.wheel.y * self.rowH * 2
 	// A drag that started on the thumb keeps the mouse wherever it goes.
-	if self._handleScrollbar(inp) then inside = true
-	if self._drag == null and inp.pressed and _inRect(inp.mouse, rows) then
-		i = floor((inp.mouse.y - rows[1] + self.scroll) / self.rowH)
+	if sb.handleMouse(inp) then
+		inside = true
+	else if inp.pressed and _inRect(inp.mouse, rows) then
+		i = floor((inp.mouse.y - rows[1] + sb.scroll) / self.rowH)
 		if 0 <= i < self.results.len then
 			if inp.mouse.x >= rows[0] + rows[2] - 34 then
 				// Shift, alt or cmd-click sets every row the same way, as in MM1.
@@ -794,7 +793,7 @@ FindPanel.update = function(ed, inp)
 			end if
 		end if
 	end if
-	if inp.pressed and _inRect(inp.mouse, [lr[0] + lr[2] - 34, lr[1], 34, 22]) then
+	if inp.pressed and _inRect(inp.mouse, [lr[0] + lr[2] - 34, lr[1], 34, self.headerH]) then
 		// The check-mark header toggles them all.
 		v = self.checkedCount < self.results.len
 		for m in self.results
@@ -844,34 +843,34 @@ FindPanel.draw = function(ed)
 	self.replBtn.draw
 
 	lr = self.listRect
-	sb = self.scrollbarSize
-	checkX = lr[0] + lr[2] - sb - 34
+	checkX = lr[0] + lr[2] - self.scrollbarSize - 34
 	// Header
-	hr = [lr[0], lr[1], lr[2], 22]
+	hr = [lr[0], lr[1], lr[2], self.headerH]
 	rl.DrawRectangle hr[0], hr[1], hr[2], hr[3], pal.header
-	rl.DrawRectangle hr[0], hr[1] + 21, hr[2], 1, pal.divider
+	rl.DrawRectangle hr[0], hr[1] + hr[3] - 1, hr[2], 1, pal.divider
 	drawTextIn "Line", lr[0] + 3, hr, null, UI.smallSize
 	drawTextIn "Type", lr[0] + 62, hr, null, UI.smallSize
 	drawTextIn fitRight(self.status, checkX - lr[0] - 128, UI.smallSize), lr[0] + 122, hr, null, UI.smallSize
 	drawCheck checkX + 9, hr[1] + 3, 16, pal.text
 	for x in [57, 117]
-		rl.DrawRectangle lr[0] + x, hr[1], 1, 22, pal.divider
+		rl.DrawRectangle lr[0] + x, hr[1], 1, hr[3], pal.divider
 	end for
-	rl.DrawRectangle checkX, hr[1], 1, 22, pal.divider
+	rl.DrawRectangle checkX, hr[1], 1, hr[3], pal.divider
 
 	// Rows
-	rows = [lr[0], lr[1] + 22, lr[2] - sb, lr[3] - 22]
-	rl.DrawRectangle rows[0], rows[1], lr[2], rows[3], pal.listBack
+	rows = self.rowsRect
+	scroll = self.scrollBar.scroll
+	rl.DrawRectangle rows[0], rows[1], rows[2], rows[3], pal.listBack
 	rl.BeginScissorMode rows[0], rows[1], rows[2], rows[3]
 	rh = self.rowH
-	first = floor(self.scroll / rh)
+	first = floor(scroll / rh)
 	cw = UI.charW
 	textX = lr[0] + 122
 	maxChars = floor((checkX - textX - 6) / cw)
 	for i in range(first, first + ceil(rows[3] / rh))
 		if i >= self.results.len then break
 		m = self.results[i]
-		y = rows[1] + i * rh - self.scroll
+		y = rows[1] + i * rh - scroll
 		rr = [rows[0], y, rows[2], rh]
 		if i == self.selRow then rl.DrawRectangle rr[0], rr[1], rr[2], rr[3], pal.selection
 		num = str(m.line + 1)
@@ -890,12 +889,7 @@ FindPanel.draw = function(ed)
 		drawCheckbox checkX + 9, y + 4, m.checked
 	end for
 	rl.EndScissorMode
-
-	// Scrollbar
-	sr = self._scrollRects
-	t = sr[0]
-	rl.DrawRectangle t[0], t[1], t[2], t[3], [243, 244, 243, 255]
-	if sr[1] then roundRect sr[1], 5, [190, 190, 190, 255]
+	self.scrollBar.draw
 end function
 
 //----------------------------------------------------------------------
@@ -903,16 +897,14 @@ end function
 EditorUI = {}
 EditorUI.UI = UI
 EditorUI.pal = pal
-EditorUI.roundRect = @roundRect
 EditorUI.loadIcons = @loadIcons
 EditorUI.loadFonts = @loadFonts
 EditorUI.readInput = @readInput
-EditorUI.keyHit = @keyHit
-EditorUI.isTokenChar = @isTokenChar
-EditorUI.chord = @chord
 EditorUI.TextField = TextField
 EditorUI.Button = Button
 EditorUI.Menu = Menu
+EditorUI.CodeScrollBar = CodeScrollBar
+EditorUI.Widgets = Widgets
 EditorUI.Toolbar = Toolbar
 EditorUI.GoToDialog = GoToDialog
 EditorUI.SaveAsDialog = SaveAsDialog
