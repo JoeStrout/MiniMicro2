@@ -176,6 +176,11 @@ Shell.reset = function
 	self.interp.setGlobals seed
 	self.interp.setGlobal "env", self.env
 	self.interp.setGlobal "_req", self.req
+	// Each VM gets its own copy of `file` from the host, so the child's lacks
+	// what lib/Image.ms added to ours (loadImage, saveImage).  Ours is frozen
+	// at the latch, as the child's own would be, so handing it over gives the
+	// child nothing more to change.
+	self.interp.setGlobal "file", file
 	self.interp.setGlobal "print", @_childPrint
 	self.interp.setGlobal "input", @_childInput
 	self.interp.setGlobal "yield", @_childYield

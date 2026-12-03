@@ -369,9 +369,46 @@ extOf = function(name)
 end function
 
 // One of the folders the host told us about (env holds only those it has).
+// Windows gives them with backslashes; every path here is /-separated.
 envDir = function(key)
-	if env.hasIndex(key) then return env[key]
-	return ""
+	if not env.hasIndex(key) then return ""
+	return env[key].replace("\", "/")
+end function
+
+isWindows = version.platform[:3] == "Win"
+
+// The Computer view: the drives (env.drives), not any one folder's contents.
+// This is no path on any platform, so it cannot be taken for one.
+computerDir = ":computer"
+
+drives = function
+	if env.hasIndex("drives") then return env.drives
+	return [{"path": "/", "name": "/"}]
+end function
+
+specialDir = function(key)
+	if key == "computer" then return computerDir
+	return envDir(key)
+end function
+
+// A path as the user sees and types it.  Paths here are /-separated, which
+// Windows accepts, but its users expect backslashes.  The Computer view is
+// not a path, so it shows as nothing.
+shownPath = function(p)
+	if p == computerDir then return ""
+	if isWindows then return p.replace("/", "\")
+	return p
+end function
+
+// Its rows, in the host's order: the system disk first.
+driveEntries = function
+	result = []
+	for d in drives
+		result.push {"name": d.name, "path": d.path, "isDir": true, "key": d.name.lower,
+		  "icon": "folder", "size": "", "date": "", "enabled": true,
+		  "shown": W.fitRight(d.name, 400 - 24 - 56, 13)}
+	end for
+	return result
 end function
 
 fmtSize = function(n)
@@ -414,7 +451,7 @@ lastDir = null		// where the dialog was last; it opens there again
 // Until the user changes them, the folders the host told us about.
 favoritesPath = envDir("appDataDir")
 if favoritesPath then favoritesPath = joinPath(favoritesPath, "favorites.txt")
-_specialDirs = [["volumesDir", "ComputerIcon"], ["homeDir", "HomeIcon"],
+_specialDirs = [["computer", "ComputerIcon"], ["homeDir", "HomeIcon"],
   ["documentsDir", "FolderIcon"], ["downloadsDir", "FolderIcon"],
   ["desktopDir", "DesktopIcon"]]
 
@@ -422,9 +459,9 @@ makeFavorite = function(path)
 	icon = "FolderIcon"
 	label = baseName(path)
 	for spec in _specialDirs
-		if envDir(spec[0]) != path then continue
+		if specialDir(spec[0]) != path then continue
 		icon = spec[1]
-		if spec[0] == "volumesDir" and path == "/" then label = "Computer"
+		if path == computerDir then label = "Computer"
 		break
 	end for
 	return {"path": path, "icon": icon, "label": label}
@@ -436,7 +473,7 @@ loadFavorites = function
 	if not paths isa list then
 		paths = []
 		for spec in _specialDirs
-			if envDir(spec[0]) then paths.push envDir(spec[0])
+			if specialDir(spec[0]) then paths.push specialDir(spec[0])
 		end for
 	end if
 	result = []
@@ -540,8 +577,8 @@ openFileDialog = function(slot, mode)
 	d.editBtn.size = 13
 	d.editBtn.rect = d.at(79, 335, 60, 30)
 	start = lastDir
-	if start == null or not isDir(start) then start = envDir("homeDir")
-	if not isDir(start) then start = "/"
+	if start != computerDir and (start == null or not isDir(start)) then start = envDir("homeDir")
+	if start != computerDir and not isDir(start) then start = computerDir
 	d.setDir start
 	openUI d
 	return d
@@ -550,16 +587,41 @@ end function
 // Show a folder's contents; if it cannot be listed, stay where we are.
 FileDialog.setDir = function(path, selectName=null)
 	path = trimPath(path)
-	names = file.children(path)
-	if not names isa list then
-		self.pathField.text = self.dir
-		return
+	if path == computerDir then
+		entries = driveEntries
+	else
+		entries = self.listDir(path)
+		if entries == null then
+			self.showPath
+			return
+		end if
+		entries.sort "key"
 	end if
 	self.dir = path
 	globals.lastDir = path
-	self.pathField.text = path
-	self.pathField.caret = path.len
-	self.pathField.anchor = path.len
+	self.showPath
+	self.entries = entries
+	self.sel = null
+	self.scrollBar.content = entries.len * rowH
+	self.scrollBar.scroll = 0
+	if selectName != null then
+		for i in entries.indexes
+			if entries[i].name == selectName and entries[i].enabled then self.select i
+		end for
+	end if
+end function
+
+FileDialog.showPath = function
+	s = shownPath(self.dir)
+	self.pathField.text = s
+	self.pathField.caret = s.len
+	self.pathField.anchor = s.len
+end function
+
+// The dialog's rows for a folder's contents, or null if it cannot be listed.
+FileDialog.listDir = function(path)
+	names = file.children(path)
+	if not names isa list then return null
 	entries = []
 	for n in names
 		if n[0] == "." then continue		// hidden, as in MM1
@@ -582,16 +644,12 @@ FileDialog.setDir = function(path, selectName=null)
 		e.shown = W.fitRight(n, 400 - 24 - 56, 13)
 		entries.push e
 	end for
-	entries.sort "key"
-	self.entries = entries
-	self.sel = null
-	self.scrollBar.content = entries.len * rowH
-	self.scrollBar.scroll = 0
-	if selectName != null then
-		for i in entries.indexes
-			if entries[i].name == selectName and entries[i].enabled then self.select i
-		end for
-	end if
+	return entries
+end function
+
+// Showing the drives, not a folder: nothing here to mount or save in.
+FileDialog.atDriveList = function
+	return self.dir == computerDir
 end function
 
 FileDialog.select = function(i)
@@ -709,19 +767,31 @@ FileDialog.open = function(i)
 end function
 
 FileDialog.goUp = function
-	if isRoot(self.dir) then return
+	if self.atDriveList then return
+	// A drive's root goes up to the drives (selecting it), as does any root.
+	for d in drives
+		if trimPath(d.path) == self.dir then return self.setDir(computerDir, d.name)
+	end for
+	if isRoot(self.dir) then return self.setDir(computerDir)
 	self.setDir parentPath(self.dir), baseName(self.dir)
 end function
 
 // Return in the path field: go wherever it says.  A file goes to its folder,
-// selected; "~" is home; anything relative is relative to here.
+// selected; "~" is home; anything relative is relative to here; nothing at
+// all is the Computer view.  On Windows, either slash will do.
 FileDialog.goTyped = function
 	t = self.pathField.text
+	if t == "" then return self.setDir(computerDir)
+	if isWindows then
+		t = t.replace("\", "/")
+		if t.len >= 2 and t[1] == ":" then t = t[0].upper + t[1:]
+		if t.len == 2 and t[1] == ":" then t += "/"		// (bare "C:" is C:'s working folder)
+	end if
 	if t == "~" or t[:2] == "~/" then t = envDir("homeDir") + t[1:]
 	if t and t[0] != "/" and t.indexOf(":") == null then t = joinPath(self.dir, t)
 	info = file.info(t)
 	if info == null then
-		self.pathField.setText self.dir
+		self.pathField.setText shownPath(self.dir)
 		return
 	end if
 	if info.isDirectory then self.setDir t else self.setDir parentPath(t), baseName(t)
@@ -740,16 +810,15 @@ end function
 FileDialog.setFocus = function(f)
 	// Leaving the path field unentered puts it back the way it was.
 	if refEquals(self.focus, self.pathField) and not refEquals(f, self.pathField) then
-		self.pathField.text = self.dir
-		self.pathField.caret = self.dir.len
-		self.pathField.anchor = self.dir.len
+		self.showPath
 	end if
 	self.focus = f
 end function
 
 FileDialog.okEnabled = function
-	if self.mode == "folder" then return true
+	if self.mode == "folder" then return self.sel != null or not self.atDriveList
 	if self.mode == "file" then return self.sel != null and not self.entries[self.sel].isDir
+	if self.atDriveList then return false
 	n = self.nameField.text
 	ext = ".minidisk"
 	return n.len > ext.len and n[-ext.len:] == ext and n.indexOf("/") == null and n.indexOf("\") == null

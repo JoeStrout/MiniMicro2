@@ -29,7 +29,7 @@ assets/
   hw/          the /hw disk: images/ sounds/ fonts/ -- our own resources
   sys/         -> ../../minimicro-sysdisk/sys  (symlink; the /sys disk)
 archive/       the old C++ implementation; dead
-raylib-miniscript -> ../raylib-miniscript/build/raylib-miniscript  (symlink)
+raylib-miniscript -> ../raylib-miniscript/build/mac-arm64/raylib-miniscript  (symlink)
 ```
 
 `lib`, `sys`, and `raylib-miniscript` are gitignored — the right target differs
@@ -146,9 +146,11 @@ It is the one VM that sees the host file system afterward, so:
 - Its trusted `env` holds `homeDir`, `documentsDir`, `downloadsDir`,
   `desktopDir`, `volumesDir`, `appDataDir` (no environment variables),
   `mountSource(slot)`, the canonical host path a user disk came from,
-  `diskActivity(slot)`, "write", "read" or "" since last asked, and
+  `diskActivity(slot)`, "write", "read" or "" since last asked,
   `droppedPath(index)`, a dropped file's host path (an open file dialog goes
-  to a drop rather than mounting it).
+  to a drop rather than mounting it), and `drives`, the `{path, name}` list
+  the file dialog's Computer view shows (`":computer"` there, not a path).
+  Windows is told apart by `version.platform` starting with "Win".
 - While it is modal, other VMs see no input and `Shell.update` does nothing
   (`shell.paused`), as Mini Micro 1 blocked on its dialogs.
 

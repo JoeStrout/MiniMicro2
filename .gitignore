@@ -90,3 +90,6 @@ Thumbs.db
 assets/lib
 assets/sys
 raylib-miniscript
+
+# Personal scripts
+scripts/sync-test-machine.sh

@@ -22,7 +22,7 @@ assets/
 Link the host, then run it with no arguments:
 
 ```bash
-ln -s /path/to/raylib-miniscript/build/raylib-miniscript raylib-miniscript
+ln -s /path/to/raylib-miniscript/build/mac-arm64/raylib-miniscript raylib-miniscript   # build/<os>-<arch>/ for your machine
 ./raylib-miniscript
 ```
 
