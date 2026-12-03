@@ -133,6 +133,12 @@ Shell._errShown = false		// interp.error survives until the next line; print it 
 Shell._exiting = false
 Shell._bootStage = 0		// 0: /sys/startup.ms, 1: /usr/startup.ms, 2: at the prompt
 
+// env.shell, as in Mini Micro 1 (Shell.cs: doLaunchShell, isRunningShell).
+// Pending from boot, and again whenever a program other than the shell ends
+// normally or anything calls exit; an error or a break cancels it.
+Shell._shellPending = true
+Shell._inShell = false		// the program running is env.shell itself
+
 Shell.Make = function(console, bootChime=null)
 	noob = new Shell
 	noob.console = console
@@ -264,6 +270,8 @@ Shell.update = function
 		self._afterSlice
 	else if self._bootStage < 2 then
 		self._nextBootStage
+	else if self._shellPending then
+		self._launchShell
 	else if not con.inputInProgress then
 		self._startPrompt
 	end if
@@ -336,13 +344,18 @@ Shell._afterSlice = function
 	if self.interp.restartRequested then restart
 
 	// As in Mini Micro 1, keys typed at a program that exits do not spill
-	// onto the command line.
-	if self.interp.exitRequested and self.interp.done then key.clear
+	// onto the command line.  exit anywhere but in the shell itself -- even
+	// at the prompt -- goes (back) to the shell.
+	if self.interp.exitRequested and self.interp.done then
+		key.clear
+		self._shellPending = not self._inShell
+	end if
 
 	err = self.interp.error
 	if err == null then
 		self._errShown = false
 	else if not self._errShown then
+		self._shellPending = false
 		self._errShown = true
 		self.printLine err
 		trace = self.interp.stackTrace
@@ -355,6 +368,7 @@ Shell._afterSlice = function
 end function
 
 Shell._startPrompt = function
+	self._inShell = false
 	d = self.display
 	if d.column != 0 then d.nextLine
 	if self.interp.needMoreInput then
@@ -387,6 +401,11 @@ Shell._serveRequest = function
 		src = self.interp.getGlobal("_source")
 		if src isa list then src = src.join(_EOL)
 		if src == null then src = ""
+		// What runs now is not the shell, even if the shell ran it.  (Mini Micro
+		// 1 left isRunningShell set here, so such a program's exit went to the
+		// prompt instead of back to the shell.)
+		self._inShell = false
+		self._shellPending = true
 		self._errShown = false
 		// Keep the globals: a program's variables are still there at the prompt
 		// when it ends, which is how Mini Micro has always worked.
@@ -395,6 +414,26 @@ Shell._serveRequest = function
 	else if action == "edit" then
 		self._openEditor
 	end if
+end function
+
+// Run env.shell, if set, keeping globals like any program.  Unlike run, it does
+// not touch _source: the program the user loaded is still there afterward.
+Shell._launchShell = function
+	self._shellPending = false
+	path = self.env.shell
+	if path == null or path == "" then return
+	path = str(path)
+	if path.len < 3 or path[-3:] != ".ms" then path = path + ".ms"
+	lines = null
+	if file.exists(path) then lines = file.readLines(path)
+	if not lines isa list then
+		self.printLine "Invalid env.shell path: " + path
+		return
+	end if
+	self._inShell = true
+	self._errShown = false
+	self.interp.loadKeepingGlobals lines.join(char(10))
+	self._afterSlice
 end function
 
 //----------------------------------------------------------------------
@@ -485,6 +524,8 @@ Shell.doBreak = function(silent=false)
 	key.clear
 	self.req.action = null
 	self._errShown = true		// a stopped program is not an error to report
+	self._shellPending = false
+	self._inShell = false
 	if wasRunning and not silent then
 		d = self.display
 		if d.column != 0 then d.nextLine

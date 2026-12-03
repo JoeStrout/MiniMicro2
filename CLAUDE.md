@@ -255,30 +255,22 @@ than leaving them only in conversation.
 - ⏳ `.png` image disks (need host help: decoding needs RawData)
 - ⏳ Packaging: per-platform app bundles
 
-## Running a program: what boot still needs
+## Boot and /sys/startup.ms
 
 Mini Micro's own boot is `/sys/startup.ms`, and almost everything a user thinks
 of as the shell — `load`, `run`, `save`, `source`, `clear`, `reset`, `welcome` —
 is defined there, not in `mm/`.  Mini Micro 1 runs it through the REPL so those
 land in globals, then runs `/usr/startup.ms` as a *program* if the disk has one
 (`Shell.cs`, `Start()`).  We do the same: `interp.loadKeepingGlobals` for both,
-since it is global scope either way.
+since it is global scope either way.  The MM1 intrinsics it calls (`_run`,
+`_edit`, `_fileReadLines`, `_startupChime`, `_resetEditorScrollPos`) are
+shims set on the child in `Shell.reset`.
 
-The shell's half of this already exists — `_childRun` sets `req.action = "run"`
-and `_serveRequest` reloads the child from `_source`.  What is missing is
-everything `/sys/startup.ms` reaches for that we do not yet provide:
+Still missing from what it reaches for:
 
-- Host intrinsics MM1 has and we do not: `_fileReadLines`, `_startupChime`,
-  `_resetEditorScrollPos` (`Shell.cs`, `MiniMicroAPI.cs`).  The first two are
-  small; the third can be a stub until the editor lands.
-- `env.cmdLineArgs`, `env.bootOpts`, and `version.buildDate`.
+- `version.buildDate`.
 - `http.get` — the host has only `http.post`.  Needed by `loadCodeFromURL`,
-  not by boot, so it can come later.
-- **MS2 assignment gotchas in the sysdisk itself**: `clear` and `welcome` use
-  `display(i).mode = ...` and `text.row = 25`, which silently do nothing here.
-  About ten lines, all in `startup.ms`.  Fixing them means editing
-  minimicro-sysdisk, which Mini Micro 1 also ships — so either the change has to
-  work in both, or the two disks fork.  Unresolved; ask before touching it.
+  not by boot.
 
 ## Reference Files to Check
 When implementing a Mini Micro feature, check the Unity version first:

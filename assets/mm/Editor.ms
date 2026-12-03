@@ -191,6 +191,8 @@ Editor._load = function(lines)
 	self.lines = lines[:]
 	self._toks = [null] * lines.len
 	self._states = [null] * lines.len
+	self._cols = [null] * lines.len		// each line's width in columns
+	self._maxCols = null
 	self._firstDirty = 0
 	last = lines.len - 1
 	for p in [self.anc, self.pos]
@@ -200,12 +202,16 @@ Editor._load = function(lines)
 end function
 
 //----------------------------------------------------------------------
-// Line store and style cache
+// Line store, and the style and width caches
 //----------------------------------------------------------------------
 
 Editor._dirty = function(i)
-	if i < self.lines.len then self._toks[i] = null
+	if i < self.lines.len then
+		self._toks[i] = null
+		self._cols[i] = null
+	end if
 	if i < self._firstDirty then self._firstDirty = i
+	self._maxCols = null
 end function
 
 Editor._setLine = function(i, s)
@@ -219,6 +225,7 @@ Editor._insertLine = function(i, s)
 	self.lines.insert i, s
 	self._toks.insert i, null
 	self._states.insert i, null
+	self._cols.insert i, null
 	self._dirty i + 1
 	self._dirty i
 end function
@@ -227,6 +234,7 @@ Editor._removeLine = function(i)
 	self.lines.remove i
 	self._toks.remove i
 	self._states.remove i
+	self._cols.remove i
 	self._dirty i
 end function
 
@@ -1007,12 +1015,22 @@ Editor.maxScrollY = function
 	return _max(0, (self.lines.len + 1) * self.lineHeight - self.codeHeight)
 end function
 
+// The widest line's text, plus MM1's 20-pixel margin.
 Editor.maxLineWidth = function
-	w = 0
-	for s in self.lines
-		if s.len > w then w = s.len
-	end for
-	return w * self.charWidth * 1.5 + 50		// tabs are wider; be generous
+	if self._maxCols == null then
+		cols = self._cols
+		m = 0
+		for i in cols.indexes
+			if cols[i] == null then cols[i] = self.colAt([i, self.lines[i].len])
+			if cols[i] > m then m = cols[i]
+		end for
+		self._maxCols = m
+	end if
+	return self._maxCols * self.charWidth + 20
+end function
+
+Editor.maxScrollX = function
+	return _max(0, self.gutterWidth + self.maxLineWidth - self.codeWidth)
 end function
 
 Editor.scrollIntoView = function(p, forceTop=false)
@@ -1033,7 +1051,7 @@ Editor.scrollIntoView = function(p, forceTop=false)
 	else if x < self.scrollX then
 		self.scrollX = _max(x - 20, 0)
 	else if x > self.scrollX + viewW - 10 then
-		self.scrollX = x - viewW + 50
+		self.scrollX = _min(x - viewW + 50, self.maxScrollX)
 	end if
 end function
 
@@ -1187,7 +1205,7 @@ Editor._handleMouse = function(inp)
 	wheel = inp.wheel
 	if inCode and (wheel.x != 0 or wheel.y != 0) then
 		self.scrollY = _clamp(self.scrollY - wheel.y * self.lineHeight * 3, 0, self.maxScrollY)
-		self.scrollX = _clamp(self.scrollX - wheel.x * self.charWidth * 3, 0, self.hBar.maxScroll)
+		self.scrollX = _clamp(self.scrollX - wheel.x * self.charWidth * 3, 0, self.maxScrollX)
 	end if
 
 	if inp.pressed and inCode then

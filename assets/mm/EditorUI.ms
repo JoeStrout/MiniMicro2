@@ -149,15 +149,16 @@ Toolbar.layout = function(ed)
 end function
 
 Toolbar.refresh = function(ed, inp)
-	// Reading a clipboard that holds no text makes GLFW log a warning, so read
-	// it only when it may have changed: another app can change it only while
-	// we are in the background, and we only by copying.
+	// Reading the system clipboard is not free, so read it only when it may
+	// have changed: another app can change it only while we are in the
+	// background, and we only by copying.
 	focused = rl.IsWindowFocused
 	if focused and not self._wasFocused then self._recheckClip = true
 	self._wasFocused = focused
 	if self._recheckClip then
 		self._recheckClip = false
-		self._canPaste = (rl.GetClipboardText != null and rl.GetClipboardText != "")
+		clip = rl.GetClipboardText		// null if it holds no text
+		self._canPaste = (clip != null and clip != "")
 	end if
 	for b in self.buttons
 		if b.cmd == "undo" then b.enabled = ed.canUndo

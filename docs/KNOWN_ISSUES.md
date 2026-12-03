@@ -23,10 +23,6 @@ Things that are missing or wrong in Mini Micro 2, and not yet scheduled.
 
 ## Shell and commands
 
-- **`env.shell` is ignored.**  Mini Micro 1 runs the program it names
-  whenever another program ends (or exits), until the shell program itself
-  exits (`Shell.cs`, `LaunchShellProgram`).  We seed `env.shell` but never
-  read it.
 - **`http` methods.**  The host has only `http.post`; `http.get` and the rest
   are still to come.
 
@@ -39,8 +35,3 @@ Things that are missing or wrong in Mini Micro 2, and not yet scheduled.
   - checkboxes (Auto-Save, the find results list): `Widgets.drawCheckbox`
     draws a hard-edged square and a two-line tick;
   - the toolbar's help tag (`UISprite` tinted yellow), drawn as a rounded rect.
-- **The editor scrolls too far right.**  `Editor.maxLineWidth` guesses the
-  widest line as 1.5 times its length in characters (for tabs), so a line
-  without tabs gets half again the room it needs, and the far end of the
-  horizontal scroll is empty.  Measuring expanded columns (`colAt`) would be
-  exact, but wants caching rather than a pass over every line each frame.
