@@ -46,7 +46,6 @@ bootupSound = rl.LoadSound("/hw/sounds/startup-chime.wav")
 bezelTexture = rl.LoadTexture("/hw/images/3DBezel.png")
 bezelColor = [218, 208, 185, 255]
 stickerTexture = rl.LoadTexture("/hw/images/MiniMicroSticker.png")
-print "sticker: " + stickerTexture
 
 import "importUtil"
 
@@ -242,20 +241,23 @@ globals.wait = function(duration=1)
 	end while
 end function
 
+// The shell seeds a child interpreter from `globals` as it stands right now,
+// so anything a user program should be able to see has to exist by this line.
+// It must come before the latch, which freezes the child's `file` once the
+// shell has added to it; the child runs nothing until shell.run.
+globals.shell = Shell.Make(console, bootupSound)
+
 // Lock the file system down.  From here on only mounted disks exist: /sys and
 // the hidden /hw, plus whatever the user chooses to mount as /usr or /usr2.
 // No path a program can name reaches anything else.
 //
-// This is deliberately the last thing boot does, and it is one-way -- there is
-// no intrinsic to leave.  Everything above needed the unrestricted host: the
-// import path is built from real directories, and the resources above load
-// through /hw only because the host mounted it before running this file.
+// This is deliberately the last thing boot does before handing over to the
+// shell, and it is one-way -- there is no intrinsic to leave.  Everything above
+// needed the unrestricted host: the import path is built from real directories,
+// and the resources above load through /hw only because the host mounted it
+// before running this file.
 file.enterSandbox
 
 if file.exists("/usr") then file.setdir "/usr"
 
-// The shell owns everything from here.  It seeds a child interpreter from
-// `globals` as it stands right now, so anything a user program should be able
-// to see has to exist by this line.
-globals.shell = Shell.Make(console, bootupSound)
 shell.run

@@ -177,10 +177,14 @@ Shell.reset = function
 	self.interp.setGlobal "env", self.env
 	self.interp.setGlobal "_req", self.req
 	// Each VM gets its own copy of `file` from the host, so the child's lacks
-	// what lib/Image.ms added to ours (loadImage, saveImage).  Ours is frozen
-	// at the latch, as the child's own would be, so handing it over gives the
-	// child nothing more to change.
-	self.interp.setGlobal "file", file
+	// what lib/Image.ms added to ours.  Add them to the child's own copy, which
+	// it builds when first asked; this must run before the sandbox latch,
+	// which freezes it.
+	self.interp.replLine "_file = intrinsics.file"
+	childFile = self.interp.getGlobal("_file")
+	self.interp.globalMap.remove "_file"
+	childFile.loadImage = @file.loadImage
+	childFile.saveImage = @file.saveImage
 	self.interp.setGlobal "print", @_childPrint
 	self.interp.setGlobal "input", @_childInput
 	self.interp.setGlobal "yield", @_childYield

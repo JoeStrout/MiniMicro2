@@ -92,7 +92,9 @@ interpreter** (see below), with its own `env.unmount`, `env.mountDropped` and
 `env.clearDroppedFiles`.  `-usr <path>` and `-usr2 <path>` on the command line
 are for testing and are deliberately not remembered.
 
-`main.ms` calls `file.enterSandbox` as its last act of setup.  That is a
+`main.ms` calls `file.enterSandbox` as its last act of setup, just after
+`Shell.Make` (which adds `loadImage`/`saveImage` to the child's own `file`,
+and the latch then freezes it; see `Shell.reset`).  That is a
 **one-way latch** — there is no intrinsic to leave, and there must never be
 one.  Before it, host paths work normally (boot needs that: the import path is
 built from real directories).  After it, only mounted disks exist, and any
