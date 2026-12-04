@@ -12,9 +12,9 @@
 //   - It is the only thing that changes what is mounted.  The calls for that
 //     (file.mountHost, and unmount, mountDropped and clearDroppedFiles in its
 //     private env) are refused to everyone else.
-//   - It calls intrinsics and its own functions only.  Never a method on
-//     RawData or Matrix (those classes are not frozen), and nothing from lib/,
-//     whose objects a user program shares.  `Widgets` is its own private copy
+//   - It calls intrinsics and its own functions only, and methods only on
+//     objects it made (every VM has its own RawData class), never on one from
+//     another VM.  Nothing from lib/, whose objects a user program shares.  `Widgets` is its own private copy
 //     of mm/Widgets.ms, which main.ms compiles in ahead of this file.
 //   - It shows host paths only while modal, when the screen cannot be read
 //     back, and never prints them: its output goes to whoever holds its handle.
@@ -22,7 +22,8 @@
 // The host steps it inside EndDrawing, so whatever it draws lands on top of
 // everything else, and nothing a program draws can disguise it.
 //
-// Messages out: "modal on", "modal off", "mounted <slot>", "unmounted <slot>".
+// Messages out: "ready" (the disks are in, at launch), "modal on", "modal off",
+// "mounted <slot>", "unmounted <slot>".
 
 rl = raylib
 W = Widgets
@@ -175,9 +176,10 @@ Slot.updateLight = function
 	end if
 end function
 
-// We just put a disk in this slot.  If one was already there, it came out
-// first, so it sounds that way.
-Slot.noteMounted = function(wasMounted)
+// We just put a disk in this slot, from path.  If one was already there, it
+// came out first, so it sounds that way.
+Slot.noteMounted = function(wasMounted, path="")
+	self.remember path
 	if wasMounted then
 		playSound ejectSound
 		playSound insertSound, 0.4
@@ -189,6 +191,7 @@ Slot.noteMounted = function(wasMounted)
 end function
 
 Slot.noteUnmounted = function
+	self.remember ""
 	playSound ejectSound
 	self.mounted = false
 	env.post "unmounted " + self.name
@@ -204,14 +207,87 @@ Slot.sync = function
 	if m then self.noteMounted false else self.noteUnmounted
 end function
 
-// Mount a host path (a folder or a disk file) in this slot.
+// Mount a host path (a folder, a disk file or an image disk) in this slot.
 Slot.mountPath = function(path)
 	wasMounted = self.mounted
-	if file.mountHost(path, self.name) then
-		self.noteMounted wasMounted
+	if mountDisk(path, self.name) then
+		self.noteMounted wasMounted, path
+	else if extOf(path) == "png" then
+		showToast "Not a valid image disk"
 	else
 		showToast "Not a mountable disk"
 	end if
+end function
+
+// Put whatever is at path in a slot; true if it worked.  An image disk mounts
+// read-only, from memory.
+mountDisk = function(path, slotName)
+	if extOf(path) != "png" then return file.mountHost(path, slotName)
+	data = imageDiskData(path)
+	return data != null and file.mountBytes(data, slotName)
+end function
+
+// What each slot holds, kept here rather than by the host (our hostopts.txt
+// has rememberDisks=0): the host could not mount an image disk at boot, and
+// one place should remember every kind.  "usr=<host path>", a line a slot.
+disksPath = ""
+remembered = {}
+
+// The disk in this slot, as a path to remember: the canonical one the host
+// opened for a folder or zip, else what we were given (an image disk).
+Slot.remember = function(path)
+	if path then
+		src = env.mountSource(self.name)
+		if src then path = src.replace("\", "/")
+		remembered[self.name] = path
+	else
+		remembered.remove self.name
+	end if
+	if not disksPath then return
+	lines = []
+	for s in slots
+		if remembered.hasIndex(s.name) then lines.push s.name + "=" + remembered[s.name]
+	end for
+	dir = parentPath(disksPath)
+	if not file.exists(dir) then file.makedir dir
+	file.writeLines disksPath, lines
+end function
+
+// Mini Micro 1's image disk: a PNG with a minidisk in the low two bits of each
+// pixel's A, R, G and B (A most significant), one byte per pixel from the
+// top-left: "MiniDisk", a 4-byte big-endian length, then the zip.  raylib
+// decodes the PNG; going through a texture is how its pixels come back as a
+// RawData.  Returns the zip as a RawData, or null.
+imageDiskData = function(path)
+	img = rl.LoadImage(path)
+	if img == null or not rl.IsImageValid(img) then return null
+	rl.ImageFormat img, rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8
+	tex = rl.LoadTextureFromImage(img)
+	px = rl.rlReadTexturePixels(tex.id, img.width, img.height)
+	count = img.width * img.height
+	rl.UnloadTexture tex
+	rl.UnloadImage img
+	if px == null or count < 12 then return null
+	bytes = []
+	for p in range(0, 11)
+		q = p * 4
+		bytes.push (px.byte(q+3) % 4) * 64 + (px.byte(q) % 4) * 16 + (px.byte(q+1) % 4) * 4 + px.byte(q+2) % 4
+	end for
+	tag = ""
+	for b in bytes[:8]
+		tag += char(b)
+	end for
+	if tag != "MiniDisk" then return null
+	size = ((bytes[8] * 256 + bytes[9]) * 256 + bytes[10]) * 256 + bytes[11]
+	if size < 1 or 12 + size > count then return null
+	zip = new RawData
+	zip.resize size
+	q = 48
+	for i in range(0, size - 1)
+		zip.setByte i, (px.byte(q+3) % 4) * 64 + (px.byte(q) % 4) * 16 + (px.byte(q+1) % 4) * 4 + px.byte(q+2) % 4
+		q += 4
+	end for
+	return zip
 end function
 
 slots = [Slot.make("usr", 699), Slot.make("usr2", 735)]
@@ -540,7 +616,7 @@ openFileDialog = function(slot, mode)
 		d.exts = []
 	else if mode == "file" then
 		d.title = "Select MiniDisk (zip file)"
-		d.exts = ["minidisk", "zip"]
+		d.exts = ["minidisk", "zip", "png"]
 	else
 		d.title = "Create MiniDisk"
 		d.exts = ["minidisk"]
@@ -1146,8 +1222,10 @@ handleDrops = function
 		if i >= dropped.len then break
 		s = slotNamed(targets[i])
 		wasMounted = s.mounted
-		if env.mountDropped(i, s.name) then
-			s.noteMounted wasMounted
+		if extOf(dropped[i].name) == "png" then
+			s.mountPath env.droppedPath(i).replace("\", "/")
+		else if env.mountDropped(i, s.name) then
+			s.noteMounted wasMounted, env.droppedPath(i).replace("\", "/")
 		else
 			showToast "Not a mountable disk"
 		end if
@@ -1155,6 +1233,43 @@ handleDrops = function
 	// Only after mounting: mountDropped indexes into this same queue.
 	env.clearDroppedFiles
 end function
+
+//----------------------------------------------------------------------
+// Launch: put the disks in.  The shell waits for "ready", so no startup.ms
+// runs from a disk about to be replaced.
+//----------------------------------------------------------------------
+
+defaultDiskName = "Mini Micro"		// under Documents; made on first run
+
+// A slot the command line filled (-usr, -usr2) keeps that disk, remembered like
+// any other choice; any other gets what was remembered.  A remembered disk that
+// will not mount stays remembered (an ejected drive should come back), and
+// /usr falls back to the default disk, which is never remembered.
+mountAtLaunch = function
+	globals.disksPath = envDir("appDataDir")
+	if disksPath then globals.disksPath = joinPath(disksPath, "disks.txt")
+	if disksPath and file.exists(disksPath) then
+		for line in file.readLines(disksPath)
+			i = line.indexOf("=")
+			if i then remembered[line[:i]] = line[i+1:]
+		end for
+	end if
+	for s in slots
+		if s.mounted then
+			s.remember env.mountSource(s.name)
+		else if remembered.hasIndex(s.name) then
+			s.mounted = mountDisk(remembered[s.name], s.name)
+		end if
+	end for
+	docs = envDir("documentsDir")
+	if slots[0].mounted or not docs then return
+	dir = joinPath(docs, defaultDiskName)
+	if not file.exists(dir) then file.makedir dir
+	slots[0].mounted = file.mountHost(dir, "usr")
+end function
+
+mountAtLaunch
+env.post "ready"
 
 //----------------------------------------------------------------------
 // Main loop: one pass per frame, then yield until the next EndDrawing.

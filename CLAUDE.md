@@ -76,11 +76,15 @@ and `lib/` off every disk, so a user program cannot read the shell's own source.
 Anything put directly in `assets/` is invisible to script; anything dropped in
 `assets/hw/` is readable by any program, so put resources there and nothing else.
 
-- `/usr`, `/usr2` — the user disks, writable.  What is mounted is remembered in
-  `<app data dir>/prefs.txt` and comes back at boot; `assets/hostopts.txt` names
-  the app data directory (`appId`) and the folder under `~/Documents` to create
-  and mount as `/usr` on first run (`defaultDisk`).  Without that file we would
-  share preferences with every other raylib-miniscript build.
+- `/usr`, `/usr2` — the user disks, writable.  `mm/DiskBrowser.ms` remembers
+  what is in each slot, in `<app data dir>/disks.txt` (`usr=<host path>`), and
+  puts it back at launch -- or `~/Documents/Mini Micro` in `/usr`, made on first
+  run.  The host's own remembering (`prefs.txt`) is off: `assets/hostopts.txt`
+  has `rememberDisks=0`, since the host could not restore an image disk at
+  boot.  That file also names the app data directory (`appId`); without it we
+  would share it with every other raylib-miniscript build.  The shell starts
+  paused, and DiskBrowser's `ready` message is what lets boot begin, so no
+  `startup.ms` runs from a disk about to be replaced.
 
 Mounting a user disk is always the user's choice, never a program's: user code
 has **no control at all** over what is mounted.  `file.enterSandbox` removes
@@ -90,7 +94,9 @@ that mounts on the user's behalf -- the disk slots, their menus and file
 dialogs, drag and drop -- is `mm/DiskBrowser.ms`, run in the **trusted
 interpreter** (see below), with its own `env.unmount`, `env.mountDropped` and
 `env.clearDroppedFiles`.  `-usr <path>` and `-usr2 <path>` on the command line
-are for testing and are deliberately not remembered.
+are a normal way to choose disks (Linux users rely on them): the host mounts
+them at boot, and DiskBrowser, finding a slot already full at launch,
+remembers that disk like any other choice.
 
 `main.ms` calls `file.enterSandbox` as its last act of setup, just after
 `Shell.Make` (which adds `loadImage`/`saveImage` to the child's own `file`,
@@ -139,7 +145,9 @@ It is the one VM that sees the host file system afterward, so:
   (`env.post`), and never sends out a host path.  The handle lives in a closure
   (`_makeDiskPump`), not in globals, so no user program can reach it.
 - It calls intrinsics and its own code only -- never `lib/` (whose objects user
-  programs share) and never a method on `RawData` or `Matrix` (unfrozen).
+  programs share).  Methods on a `RawData` or `Matrix` it made itself are fine:
+  every VM has its own copy of those classes (the host's `src/HostMap.h`), so
+  a program that changes its `RawData` cannot reach the trusted one's.
   It cannot import, so `main.ms` compiles a private copy of `mm/Widgets.ms`
   in ahead of it (as `Widgets`); line numbers in its errors count those lines.
 - It draws with raw `raylib` from `/hw` resources, and the host steps it inside
@@ -243,7 +251,7 @@ than leaving them only in conversation.
 - ✅ File system: `/hw` and `/sys` mounted read-only at boot; `file.enterSandbox`
   latched at the end of `main.ms`
 - ✅ File system: `/usr` and `/usr2` mountable by drag and drop (onto a slot),
-  remembered in prefs; disk slots drawn by `mm/DiskBrowser.ms`
+  remembered in `disks.txt`; disk slots drawn by `mm/DiskBrowser.ms`
 - ✅ Disk slot menu (click a slot): Unmount, and the Mount Folder / Mount Disk
   File / New Disk File dialogs (MM1's `CustomFileDialog`; New Disk File copies
   `/hw/blank.minidisk`, an empty zip, after a Replace alert if need be; a slot
@@ -252,7 +260,8 @@ than leaving them only in conversation.
   to reorder (max 6); kept in `<app data dir>/favorites.txt`, one path a line
 - ✅ Disk activity lights: green to read, blue to write, for 0.1 s past the
   last access (MM1's six frames); any user disk, folder or zip
-- ⏳ `.png` image disks (need host help: decoding needs RawData)
+- ✅ `.png` image disks: mounted read-only (dialog or drop), decoded in
+  `DiskBrowser.imageDiskData`, remembered like any other disk
 - ⏳ Packaging: per-platform app bundles
 
 ## Boot and /sys/startup.ms

@@ -246,6 +246,7 @@ end function
 // It must come before the latch, which freezes the child's `file` once the
 // shell has added to it; the child runs nothing until shell.run.
 globals.shell = Shell.Make(console, bootupSound)
+shell.paused = true		// until the disk UI has put the disks in ("ready")
 
 // Lock the file system down.  From here on only mounted disks exist: /sys and
 // the hidden /hw, plus whatever the user chooses to mount as /usr or /usr2.
@@ -257,7 +258,5 @@ globals.shell = Shell.Make(console, bootupSound)
 // and the resources above load through /hw only because the host mounted it
 // before running this file.
 file.enterSandbox
-
-if file.exists("/usr") then file.setdir "/usr"
 
 shell.run

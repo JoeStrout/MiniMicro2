@@ -4,9 +4,6 @@ Things that are missing or wrong in Mini Micro 2, and not yet scheduled.
 
 ## Disks
 
-- **Image disks.**  Mini Micro 1 can mount a `.png` with a disk embedded in
-  it.  Mini Micro 2 cannot yet: decoding one needs host help, since the
-  trusted interpreter may not call methods on `RawData`.
 - **Removable drives on headless Linux.**  The drive list shows what is
   mounted under `/media`, `/run/media` or `/mnt`, which a desktop's
   automounter (udisks) takes care of.  A system without one -- such as a

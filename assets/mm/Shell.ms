@@ -485,6 +485,10 @@ Shell.diskMessage = function(msg)
 		self.paused = true
 	else if msg == "modal off" then
 		self.paused = false
+	else if msg == "ready" then
+		// The disks are in, so boot can begin.
+		if file.exists("/usr") then file.setdir "/usr"
+		self.paused = false
 	else
 		parts = msg.split(" ")
 		if parts[0] == "mounted" or parts[0] == "unmounted" then self._fixCurdir parts[1]
