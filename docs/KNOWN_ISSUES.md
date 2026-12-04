@@ -20,6 +20,20 @@ Things that are missing or wrong in Mini Micro 2, and not yet scheduled.
 
 ## Shell and commands
 
+- **IMPORTANT: a slow expression at the prompt loses its echo.**  A bare
+  `findFile` prints nothing, though `x = findFile` gets the path.  The shell
+  runs a line with `interp.replLine line, 0.05`, then finishes it with
+  `runUntilDone` slices (`Shell.ms`).  Only `REPL` captures the implicit
+  result, and it captures on a time-limit break too, getting null; the later
+  slices never capture.  So anything that runs past 50 ms -- a dialog, a
+  `wait` -- echoes nothing.  The fix: defer the capture until the line's run
+  actually ends (in MiniScript 2's `Interpreter.REPL`, or in the host's
+  `Interp`); see the note in `../raylib-miniscript/notes/HOSTING_MS.md`.
+- **A bare `import` echoes the whole module.**  The host's `import` now
+  returns the module map (as MS2 does, so `m = import("foo")` works), and the
+  REPL echoes the return value of a bare call.  MM1's `import` returned null.
+  Either the host suppresses the value when `import` is a statement, or the
+  REPL skips echoing one.
 - **`http` methods.**  The host has only `http.post`; `http.get` and the rest
   are still to come.
 
