@@ -35,12 +35,6 @@ _theShell = null
 // makes them work at all: `text` is whatever the running program has made it.
 //----------------------------------------------------------------------
 
-// print to the text display, rather than to the host's stdout.
-_childPrint = function(s="", delimiter=null)
-	if s isa list then s = s.join(" ")
-	text.print s, delimiter
-end function
-
 // yield hands the frame back to the shell, which is where drawing belongs --
 // so unlike the shell's own `yield`, it must NOT render a frame itself.
 _childYield = @intrinsics.yield
@@ -175,6 +169,14 @@ Shell.reset = function
 		self.interp.dispose
 	end if
 	self.interp = Interp.create
+	// The child's output -- what it prints, and a REPL command's result -- goes
+	// straight to the display, as it is made.
+	shell = self
+	out = function(s, lineBreak)
+		shell._childOutput s, lineBreak
+	end function
+	self.interp.standardOutput = @out
+	self.interp.implicitOutput = @out
 	seed = {}
 	for kv in globals
 		if _privateNames.indexOf(kv.key) == null then seed[kv.key] = @kv.value
@@ -191,7 +193,6 @@ Shell.reset = function
 	self.interp.globalMap.remove "_file"
 	childFile.loadImage = @file.loadImage
 	childFile.saveImage = @file.saveImage
-	self.interp.setGlobal "print", @_childPrint
 	self.interp.setGlobal "input", @_childInput
 	self.interp.setGlobal "yield", @_childYield
 	self.interp.setGlobal "wait", @_childWait
@@ -223,6 +224,15 @@ end function
 
 Shell.printLine = function(s="")
 	self.display.print s
+end function
+
+// Output from the child goes to its own `text`, whatever that is at the
+// moment, as print always has.  Called while the child runs, so unlike
+// `display` above, it leaves the console alone.
+Shell._childOutput = function(s, lineBreak)
+	t = self.interp.getGlobal("text")
+	if not t isa TextDisplay then t = self.console.display
+	if lineBreak then t.print s else t.print s, ""
 end function
 
 //----------------------------------------------------------------------
@@ -322,23 +332,58 @@ Shell._handleLine = function(line)
 		return
 	end if
 	self._errShown = false
-	self.interp.replLine line, 0.05
+	summarize = not self.interp.needMoreInput and _isBareImport(line)
+	self.interp.replLine line, 0.05, summarize
 	self._afterSlice
 end function
 
-// Drain whatever the child produced, and report an error if it hit one.  Called
-// after every slice; both are cheap when there is nothing to say.
-Shell._afterSlice = function
-	out = self.interp.takeOutput
-	if out != null then
-		// The capture buffer marks line ends with \n; the display wants its own
-		// delimiter, and a trailing one would double up with the print below.
-		if out[-1] == char(10) then out = out[:-1]
-		for line in out.split(char(10))
-			self.printLine line
-		end for
+// Whether a REPL line is just `import "name"` or `import("name")`, perhaps
+// with a comment after.  Its result is the whole module, which the user rarely
+// wants dumped on the screen; replLine summarizes it instead (and `_` holds it).
+_isBareImport = function(line)
+	n = line.len
+	i = _skipSpace(line, 0)
+	if line[i:i+6] != "import" then return false
+	i += 6
+	i = _skipSpace(line, i)
+	paren = i < n and line[i] == "("
+	if paren then
+		i += 1
+		i = _skipSpace(line, i)
 	end if
+	if i >= n or line[i] != """" then return false
+	i += 1
+	while true
+		if i >= n then return false
+		if line[i] == """" then
+			if i+1 < n and line[i+1] == """" then
+				i += 2
+				continue
+			end if
+			i += 1
+			break
+		end if
+		i += 1
+	end while
+	i = _skipSpace(line, i)
+	if paren then
+		if i >= n or line[i] != ")" then return false
+		i += 1
+		i = _skipSpace(line, i)
+	end if
+	return i == n or line[i:i+2] == "//"
+end function
 
+_skipSpace = function(s, i)
+	while i < s.len and (s[i] == " " or s[i] == _TAB)
+		i += 1
+	end while
+	return i
+end function
+
+// Act on how the child's slice ended, and report an error if it hit one.
+// Called after every slice; cheap when there is nothing to say.
+Shell._afterSlice = function
 	// reboot (or restart) in the child: restart the whole host, as Mini Micro 1
 	// reloaded its scene.  Nothing after this line runs.
 	if self.interp.restartRequested then restart
